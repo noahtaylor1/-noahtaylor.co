@@ -1700,6 +1700,81 @@ function startAt(loop, pt){
 /* Walk a closed loop at even steps, starting where it comes nearest pt.
    Two loops resampled to the same count and started at the same place
    can be blended point for point. */
+/* ── the spine of a sliver ─────────────────────────────────────
+   Inset far enough and a plan stops being a ring. A pill's last inset
+   is a slot a millimetre across and the length of the pot; a circle's
+   is a dot. Walking round one of those lays its two sides a
+   millimetre apart where they were meant to be a spacing apart, which
+   is twice the clay in the one lane that needed it least - the ridge
+   down the middle of a pill floor, the blob at the eye of a circle.
+   So where a contour is thinner than the spacing, take its centreline
+   and lay that once instead: project onto the contour's own long axis,
+   bin along it, average each bin. A contour too short for even that is
+   no pass at all - the ring outside it already reaches the middle. */
+function spine(l, gap){
+  let cx = 0, cz = 0;
+  for(const p of l){ cx += p[0]; cz += p[1]; }
+  cx /= l.length; cz /= l.length;
+  let sxx = 0, sxz = 0, szz = 0;
+  for(const p of l){ const a = p[0]-cx, b = p[1]-cz; sxx += a*a; sxz += a*b; szz += b*b; }
+  const th = 0.5*Math.atan2(2*sxz, sxx - szz), ux = Math.cos(th), uz = Math.sin(th);
+  let t0 = Infinity, t1 = -Infinity, s0 = Infinity, s1 = -Infinity;
+  for(const p of l){
+    const a = p[0]-cx, b = p[1]-cz, t = a*ux + b*uz, sv = -a*uz + b*ux;
+    if(t < t0) t0 = t;  if(t > t1) t1 = t;
+    if(sv < s0) s0 = sv; if(sv > s1) s1 = sv;
+  }
+  /* A shade under a lane still counts as a lane: the innermost contour
+     is meant to come out exactly one wide, and testing it against the
+     spacing on the nose turns a rounding error into a dropped pass and
+     a hole in the middle. */
+  if(s1 - s0 >= gap*0.85) return l;            // wide enough to walk round
+  if(t1 - t0 < gap*0.85) return null;          // a dot
+  const n = Math.max(2, Math.round((t1-t0)/(0.5*MM)));
+  const sum = new Float64Array(n), cnt = new Float64Array(n), tm = new Float64Array(n);
+  for(const p of l){
+    const a = p[0]-cx, b = p[1]-cz, t = a*ux + b*uz, sv = -a*uz + b*ux;
+    let i = Math.floor((t-t0)/((t1-t0) || 1)*(n-1));
+    i = Math.max(0, Math.min(n-1, i));
+    sum[i] += sv; cnt[i]++; tm[i] += t;
+  }
+  const line = [];
+  for(let i=0;i<n;i++){
+    if(!cnt[i]) continue;
+    const t = tm[i]/cnt[i], sv = sum[i]/cnt[i];
+    line.push([cx + ux*t - uz*sv, cz + uz*t + ux*sv]);
+  }
+  if(line.length < 2) return null;
+  line.open = true;
+  return line;
+}
+/* The floor a closed contour encloses, by the shoelace. */
+const polyArea = (l) => {
+  let a = 0;
+  for(let i=0, j=l.length-1; i<l.length; j=i++) a += (l[j][0]+l[i][0])*(l[j][1]-l[i][1]);
+  return Math.abs(a)/2;
+};
+/* How far a point sits from the nearest of a set of contours. */
+/* An open run has two ends and no seam to choose: start from whichever
+   end is nearer to where the nozzle already is. */
+function startAt2(line, pt){
+  if(!pt) return line;
+  const a = Math.hypot(line[0][0]-pt[0], line[0][1]-pt[1]);
+  const b = Math.hypot(line[line.length-1][0]-pt[0], line[line.length-1][1]-pt[1]);
+  return b < a ? line.slice().reverse() : line;
+}
+function nearLoops(pt, loops){
+  let m = Infinity;
+  for(const l of loops) for(let i=1;i<l.length;i++){
+    const ax=l[i-1][0], az=l[i-1][1], ex=l[i][0]-ax, ez=l[i][1]-az;
+    const e2 = ex*ex + ez*ez || 1e-12;
+    let u = ((pt[0]-ax)*ex + (pt[1]-az)*ez)/e2;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const d = Math.hypot(pt[0]-(ax+ex*u), pt[1]-(az+ez*u));
+    if(d < m) m = d;
+  }
+  return m;
+}
 function resampleLoop(loop, n, startPt){
   const l = startAt(loop, startPt);
   const cum = [0];
@@ -1753,12 +1828,76 @@ function potToolpath(o){
     return l2;
   };
   // ── the base, flat, from the middle outward ──────────────────────
+  /* How deep the floor goes, read off the field on a grid rather than
+     by trying contour after contour and waiting for one to come back
+     empty. Stepping in from the edge by a fixed spacing and stopping
+     when the contours run out leaves whatever is left over as one wide
+     lane down the middle - 3.75mm where every other lane is 2.5 - and
+     a lane half again too wide gets two thirds of the clay it needs,
+     which is the groove along the axis of a pill floor. Divide the
+     depth exactly instead: the passes come out a shade closer together
+     than asked and the last one lands on the middle. */
+  let deepest = 0, dpx = 0, dpz = 0;
+  const fp = planField(o, layer*0.5), G = 180;
+  if(fp){
+    for(let i=0;i<G;i++) for(let j=0;j<G;j++){
+      const X = bx0 + (bx1-bx0)*(i+0.5)/G, Z = bz0 + (bz1-bz0)*(j+0.5)/G;
+      const v = -fp(X,Z);
+      if(v > deepest){ deepest = v; dpx = X; dpz = Z; }
+    }
+    /* A grid this coarse lands near the deepest point, not on it, and
+       the shortfall doubles into the width of the innermost contour.
+       Walk downhill from the best cell, halving the stride whenever no
+       neighbour improves, until the answer is good to a micron. */
+    let cell = Math.max((bx1-bx0)/G, (bz1-bz0)/G);
+    for(let it=0; it<40 && cell > 1e-5; it++){
+      let moved = false;
+      for(let a=-1;a<=1;a++) for(let b=-1;b<=1;b++){
+        if(!a && !b) continue;
+        const X = dpx + a*cell, Z = dpz + b*cell, v = -fp(X,Z);
+        if(v > deepest){ deepest = v; dpx = X; dpz = Z; moved = true; }
+      }
+      if(!moved) cell *= 0.5;
+    }
+  }
+  /* Where to put them. The passes step in from the edge, and the last
+     one wants to sit half a lane short of the deepest point, so that
+     the contour it traces is one lane wide: its two sides come out a
+     spacing apart, like every other neighbouring pair, and the middle
+     closes on itself with nothing left over. That is n - 1/2 steps to
+     cover the depth, not n - which is the half lane the old spacing
+     left open along the axis. */
+  const depth = Math.max(0, deepest - half);
+  const nPass = Math.max(1, Math.ceil(depth/gap + 0.5));
+  const dStep = depth/(nPass - 0.5) || gap;
+  /* A pass carries the clay for the lane it is alone in, which is now
+     the spacing the passes actually came out at. */
+  const aPass = Math.min(beadArea(), (dStep/MM)*S.beadH);
   const rings = [];
-  for(let d = half; d < (k.R + 1); d += gap){
+  for(let i = 0; i < nPass; i++){
+    const d = half + dStep*i;
     const ls = iso(layer*0.5, d);
     if(!ls.length) break;
-    rings.push(ls.slice().sort((a,b) => loopLen(b) - loopLen(a)));
+    const keep = [];
+    for(const l of ls){ const c = spine(l, dStep); if(c) keep.push(c); }
+    if(!keep.length) break;
+    /* A centreline is alone in the strip the two sides it replaced used
+       to share, so it carries that strip's clay rather than one lane's:
+       the width between the passes either side of it, less the half a
+       spacing each of those already owns, and never more than one bead
+       can hold. */
+    for(const c of keep){
+      if(!c.open || !rings.length) continue;
+      const prev = rings[rings.length-1];
+      let h = 0, n = 0;
+      for(let i=0;i<c.length;i+=Math.max(1, Math.floor(c.length/24))){ h += nearLoops(c[i], prev); n++; }
+      if(!n) continue;
+      const own = Math.max(dStep/MM, 2*(h/n)/MM - dStep/MM);
+      c.area = Math.min(beadArea(), own*S.beadH);
+    }
+    rings.push(keep.sort((a,b) => loopLen(b) - loopLen(a)));
   }
+
   /* The base is one spiral, not a stack of rings. Each turn is blended
      from the pass it starts on to the pass outside it, so the radius
      grows smoothly all the way round instead of closing a circle and
@@ -1769,26 +1908,44 @@ function potToolpath(o){
   const turnPts = (l) => Math.max(72, Math.min(900, Math.round(loopLen(l)/(0.5*MM))));
   for(let r = rings.length-1; r >= 0; r--){
     const here = rings[r], next = r > 0 ? rings[r-1] : null;
-    if(here.length === 1 && next && next.length === 1){
+    /* The innermost turn has nothing inside it: the floor its own
+       contour encloses is floor no other pass will ever reach. So it
+       carries its lane's clay plus that whole enclosed area's worth,
+       spread along its length - which for a pill is the slot down the
+       axis and for a circle the small disc at the eye, each getting
+       exactly what it needs instead of a guessed multiple. */
+    const first = (r === rings.length-1);
+    if(here.length === 1 && !here[0].open && next && next.length === 1 && !next[0].open){
       const n = turnPts(here[0]);
       const A = resampleLoop(here[0], n, last);
       const B = A && resampleLoop(next[0], n, A[0]);
       if(A && B){
         const jump = last ? Math.hypot(A[0][0]-last[0], A[0][1]-last[1]) : 0;
-        path.push({x:A[0][0], z:A[0][1], y:baseZ, travel: !last ? true : jump > gap*1.8});
+        let aTurn = aPass;
+        if(first){
+          const run = (loopLen(A) + loopLen(B))/2/MM;        // mm the turn walks
+          aTurn = Math.min(beadArea(), aPass + polyArea(A)/(MM*MM)*S.beadH/Math.max(run, 1e-6));
+        }
+        path.push({x:A[0][0], z:A[0][1], y:baseZ, a:aTurn, travel: !last ? true : jump > dStep*1.8});
         for(let i=1;i<n;i++){
           const t = i/n;
-          path.push({x:A[i][0]+(B[i][0]-A[i][0])*t, z:A[i][1]+(B[i][1]-A[i][1])*t, y:baseZ, travel:false});
+          path.push({x:A[i][0]+(B[i][0]-A[i][0])*t, z:A[i][1]+(B[i][1]-A[i][1])*t, y:baseZ, a:aTurn, travel:false});
         }
         last = [B[0][0], B[0][1]];            // the turn lands on the next pass
-        path.push({x:B[0][0], z:B[0][1], y:baseZ, travel:false});
+        path.push({x:B[0][0], z:B[0][1], y:baseZ, a:aTurn, travel:false});
         continue;
       }
     }
-    for(const raw of here){                   // odd pass: lay it as its own loop
-      const l = link(raw);
-      path[path.length-1].y = baseZ;
-      for(let i=1;i<l.length;i++) path.push({x:l[i][0], z:l[i][1], y:baseZ, travel:false});
+    for(const raw of here){                   // odd pass: lay it as its own run
+      const l = raw.open ? startAt2(raw, last) : link(raw);
+      if(raw.open){
+        const jump = last ? Math.hypot(l[0][0]-last[0], l[0][1]-last[1]) : 0;
+        path.push({x:l[0][0], z:l[0][1], y:baseZ, a:raw.area || aPass, travel: !last ? true : jump > step*1.6});
+      } else {
+        path[path.length-1].y = baseZ;
+        path[path.length-1].a = aPass;
+      }
+      for(let i=1;i<l.length;i++) path.push({x:l[i][0], z:l[i][1], y:baseZ, a:raw.area || aPass, travel:false});
       last = l[l.length-1];
     }
   }
@@ -1813,7 +1970,7 @@ function potToolpath(o){
     last = l[l.length-1]; top = zB;
     if(top > o.h + layer) break;
   }
-  return {path, top};
+  return {path, top, step:dStep/MM, pass:aPass};
 }
 function potGcode(o, idx){
   const tp = potToolpath(o);
@@ -1848,7 +2005,10 @@ function potGcode(o, idx){
   L.push(';TIME:'+secs);
   L.push('; estimated printing time (normal mode) = '+hms(secs));
   L.push('; bead '+BW().toFixed(1)+' x '+layerMM.toFixed(2)+'mm = '+area.toFixed(3)+'mm^2 at '+(F/60).toFixed(1)+'mm/s -> '+volRate(F).toFixed(1)+'mm^3/s of a '+GC.maxVol.toFixed(1)+'mm^3/s ceiling');
-  L.push('; base '+Math.max(1,Math.round(S.baseLayers))+' layer, concentric passes '+baseGap().toFixed(1)+'mm apart under a '+BW().toFixed(1)+'mm bead = '+(BW()-baseGap()).toFixed(1)+'mm of overlap, '+aBase.toFixed(3)+'mm^2 a pass');
+  /* The spacing the passes actually came out at, which is the asked-for
+     one divided down so it covers the floor a whole number of times. */
+  const bStep = tp.step || baseGap(), bPass = tp.pass || aBase;
+  L.push('; base '+Math.max(1,Math.round(S.baseLayers))+' layer, concentric passes '+bStep.toFixed(2)+'mm apart (asked '+baseGap().toFixed(1)+', divided to close the middle) under a '+BW().toFixed(1)+'mm bead = '+(BW()-bStep).toFixed(2)+'mm of overlap, '+bPass.toFixed(3)+'mm^2 a pass');
   L.push('; first layer held at Z'+S.baseZ.toFixed(3)+' off the plate, wall layers '+layerMM.toFixed(2)+'mm from Z'+(baseH()/MM).toFixed(3)+' up');
   L.push('; wall '+Math.max(1,Math.round(S.wallBeads))+' bead, '+(S.tol/MM).toFixed(1)+'mm of air to the next pot (bead edge to bead edge), size '+w.toFixed(1)+' x '+d.toFixed(1)+' x '+h.toFixed(1)+'mm');
   if(w > BUILD || d > BUILD || h > BUILD) L.push('; WARNING: this pot is outside the '+BUILD+'mm design envelope');
@@ -1913,7 +2073,7 @@ function potGcode(o, idx){
        carry only the volume that spacing holds - spacing times layer,
        the floor they have to fill - while the wall carries a whole free
        bead. */
-    const aHere = p.y <= bTop ? aBase : area;
+    const aHere = p.y <= bTop ? (p.a || aBase) : area;
     L.push('G1 X'+PX(p).toFixed(3)+' Y'+PY(p).toFixed(3)+' Z'+mm(p.y).toFixed(3)+' E'+(aHere*seg).toFixed(4)+' F'+F);
     prev = p;
   }
