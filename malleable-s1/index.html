@@ -225,7 +225,7 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    One scene unit is one centimetre.
    ══════════════════════════════════════════════════════════════════ */
 const MM = 1/10;
-const BUILD = 250;                 // the X1C's cube, all three axes, in mm
+const BUILD = 250;                 // the design envelope, all three axes, in mm
 const FIELD_N = 768;               // baked field, texels a side
 const MAXRIB = 8;                  // ribbons the shader carries
 const MAXSEG = 1400;               // segments one ribbon's path may hold
@@ -246,7 +246,6 @@ const S = {
   shade:0, tone:0.20, ambient:0.10, seam:0.45, edges:false, relief:0.30,
   roll:1.1, crown:0.22,
   steps:132, plate:true, invert:false, path:false,
-  flow:9.3,
   cap1:'MALLEABLE', cap2:'ribbon.s1', cap3:'nr.001'
 };
 const A = { scale:52, az:0, el:0, tx:0, ty:0, tz:5, pitch:0.15 };
@@ -2131,7 +2130,14 @@ const lineArea = (w) => w*S.layer - S.layer*S.layer*(1 - Math.PI/4);
 /* Both passes are pressed against each other, so what the pair lays is
    the finished 5.5 mm stroke, halved - not two free beads. */
 const passArea = () => lineArea(strokeMM())/2;
-const printFeed = () => Math.max(60, Math.round(60*S.flow/passArea()));
+/* Speed first, with a volume ceiling. The machine runs the bead at a
+   set millimetres a second and is only slowed where that would ask
+   the extruder for more clay a second than it will give. */
+const printFeed = () => {
+  const a = Math.max(passArea(), 1e-6);
+  return Math.max(30, Math.round(60*Math.min(GC.speed, GC.maxVol/a)));
+};
+const volRate = (f) => passArea()*f/60;
 
 /* Closest the path comes to itself, counting only stretches it left
    a while ago. Two passes of a wall sit a bead's overlap apart and
@@ -2212,7 +2218,32 @@ function ribbonToolpath(o, plain){
   return { path, loop, top:laps*layerU, laps, bridges:st.bridges,
            inlets:(o.inlets||[]).length, loops:loops.length, len:L };
 }
-const GC = { bedTemp:80, nozzleTemp:220, travelF:30000, retractF:1800, retract:1.70, ams:1 };
+/* ── the Ginger ────────────────────────────────────────────
+   Klipper, not Marlin. The print is bracketed by START_PRINT and
+   END_PRINT macros, the barrel has three heated zones, and E is a
+   volume: EXTRUDER_ROTATION_VOLUME makes E1 one cubic millimetre of
+   clay rather than a millimetre of filament, which is why the pass
+   area below can be written straight into E. Every number is read off
+   a shelf this machine actually printed. */
+const GC = {
+  bedTemp:75, zoneTemp:190,            // bed, and all three barrel zones
+  speed:11.0, travelSpeed:11.0, zSpeed:33.3,
+  accelPrint:500, accelTravel:1000, scv:3,
+  pa:0.30, paSmooth:0.50,
+  rotExtruder:456, rotMixer:8000,      // mm^3 a rotation: extruder, then mixer
+  maxVol:200,                          // mm^3/s the extruder will not be asked past
+  fan:0,                               // the shelf file never turned it on
+  zhop:1.50, retractF:9000,
+  retract:30, unretract:40,            // mm^3, a fixed prime, not material-derived
+  purgeLayer:2, purgePark:10000, purgeLength:500, purgeSpeed:400, purgeQty:5000,
+  /* The park. A wall this fat will not let go of the nozzle if the
+     pressure is yanked out at the top, so the raise is walked up a
+     millimetre at a time and the retraction dribbled off across the
+     whole of it - the same hundred millimetres the shelf file took to
+     come off its last bead. */
+  parkRaise:100, parkStep:1.0, parkRetract:100,
+  originX:295, originY:211             // the bed point the shelf file worked around
+};
 
 /* The line the nozzle walks: one closed loop, switchbacks and all.
    Kept on the ribbon, because contouring it is not a per-frame job. */
@@ -2229,21 +2260,25 @@ function ribbonGcode(o, idx){
   const mm = u => u/MM;
   let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
   for(const p of tp.loop){ x0=Math.min(x0,p[0]); x1=Math.max(x1,p[0]); y0=Math.min(y0,p[1]); y1=Math.max(y1,p[1]); }
-  const cx=(x0+x1)/2, cy=(y0+y1)/2, B=BUILD/2;
-  const half = S.bead/2;
-  const PX = p => B + mm(p.x - cx), PY = p => B + mm(p.y - cy);
+  /* Centre the shelf on the bed point the Ginger works around, since
+     each shelf prints on its own. The reference file laid its work
+     between X83 and X508 and Y101 and Y322, so the middle of that is
+     where a single piece belongs. */
+  const cx=(x0+x1)/2, cy=(y0+y1)/2;
+  const PX = p => GC.originX + mm(p.x - cx), PY = p => GC.originY + mm(p.y - cy);
   const area = passArea(), F = printFeed();
   const w = mm(x1-x0)+S.bead, d = mm(y1-y0)+S.bead, h = mm(tp.top);
   const L = [];
   L.push('; Malleable S1 - ribbon shelf ' + (idx+1) + ' of ' + S.ribs.length);
-  L.push('; Mode: SPIRAL VASE | Nozzle mod: ' + S.bead.toFixed(1) + 'mm bead | Bambu Lab X1 Carbon');
+  L.push('; Mode: SPIRAL VASE | Nozzle: ' + S.bead.toFixed(1) + 'mm bead | Machine: Ginger');
   L.push('; The drawn stroke is ' + strokeMM().toFixed(1) + 'mm across: two ' + S.bead.toFixed(1)
        + 'mm beads overlapped by ' + S.lap.toFixed(1) + 'mm.');
   L.push('; One closed loop a lap carries both of them - out along one side at +'
        + (passOff()/MM).toFixed(2) + 'mm, round the cap, back at -' + (passOff()/MM).toFixed(2) + 'mm.');
   L.push('; bead ' + S.bead.toFixed(1) + ' x ' + S.layer.toFixed(2) + 'mm, pair lays '
        + lineArea(strokeMM()).toFixed(3) + 'mm^2 so each pass is ' + area.toFixed(3)
-       + 'mm^2, flow capped at ' + S.flow + 'mm^3/s -> F' + F);
+       + 'mm^2 at ' + (F/60).toFixed(1) + 'mm/s -> ' + volRate(F).toFixed(1)
+       + 'mm^3/s of a ' + GC.maxVol.toFixed(1) + 'mm^3/s ceiling');
   L.push('; ' + tp.laps + ' laps, lap length ' + mm(tp.len).toFixed(0) + 'mm, footprint '
        + w.toFixed(1) + ' x ' + d.toFixed(1) + 'mm, shelf projects ' + h.toFixed(1) + 'mm off the wall');
   if(tp.inlets) L.push('; the drawing closes ' + tp.inlets + ' void' + (tp.inlets>1?'s':'')
@@ -2254,52 +2289,47 @@ function ribbonGcode(o, idx){
        + ' could not be opened by a slit and had to be spliced with a doubled crossing '
        + (passOff()*2/MM).toFixed(2) + 'mm wide');
   if(w > BUILD || d > BUILD || h > BUILD) L.push('; WARNING: this shelf does not fit the ' + BUILD + 'mm cube');
-  L.push('G90 ; absolute positioning');
+  /* The preamble, in the order the reference file uses it: START_PRINT
+     to bring the bed and the three barrel zones up and purge at the
+     machine's own purge station, then units, absolute XYZ, relative E,
+     pressure advance, and the rotation distances that make E a volume.
+     No G28, no bed mesh, no prime line drawn on the plate - the macro
+     does all of that, where the machine wants it done. */
+  L.push('START_PRINT BED_TEMPERATURE=' + GC.bedTemp
+       + ' KAMP_LEVELING=0'
+       + ' EXTRUDER_ROTATION_VOLUME=' + GC.rotExtruder
+       + ' MIXING_STEPPER_ROTATION_VOLUME=' + GC.rotMixer
+       + ' PURGE_LAYER_HEIGHT=' + GC.purgeLayer
+       + ' PURGE_PARKING_SPEED=' + GC.purgePark
+       + ' PURGE_LENGHT=' + GC.purgeLength
+       + ' PURGE_SPEED=' + GC.purgeSpeed
+       + ' PURGE_MATERIAL_QUANTITY=' + GC.purgeQty
+       + ' EXTRUDER_TEMPERATURE=' + GC.zoneTemp
+       + ' EXTRUDER_TEMPERATURE_INITIAL_LAYER=' + GC.zoneTemp
+       + ' PRESSURE_ADVANCE=' + GC.pa.toFixed(2)
+       + ' PRESSURE_ADVANCE_SMOOTH_TIME=' + GC.paSmooth.toFixed(2)
+       + ' ZONE_1_TEMPERATURE=' + GC.zoneTemp
+       + ' ZONE_2_TEMPERATURE=' + GC.zoneTemp
+       + ' ZONE_3_TEMPERATURE=' + GC.zoneTemp);
   L.push('G21 ; mm units');
+  L.push('G90 ; absolute positioning');
   L.push('M83 ; relative extrusion');
-  L.push('M201 X20000 Y20000 Z500 E5000');
-  L.push('M203 X500 Y500 Z20 E30');
-  L.push('M204 P20000 R5000 T20000');
-  L.push('M205 X9.00 Y9.00 Z3.00 E2.50');
-  L.push('M106 S0 ; fan off for the first layer');
-  L.push('M140 S' + GC.bedTemp + ' ; set bed temp');
-  L.push('M104 S' + GC.nozzleTemp + ' ; set nozzle temp');
-  L.push('M190 S' + GC.bedTemp + ' ; wait for bed');
-  L.push('G28 ; home all axes');
-  L.push('M975 S1 ; turn on vibration suppression');
-  const AM = Math.round(GC.ams);
-  if(AM > 0){
-    L.push('G1 X60 F12000 ; approach AMS purge bay');
-    L.push('G1 Y245');
-    L.push('G1 Y265 F3000');
-    L.push('M620 M');
-    L.push('M620 S' + AM + 'A ; claim AMS slot ' + AM);
-    L.push('M109 S' + GC.nozzleTemp);
-    L.push('G1 X120 F12000');
-    L.push('G1 X20 Y50 F12000');
-    L.push('G1 Y-3');
-    L.push('T' + AM + ' ; tool-select, which triggers the physical feed');
-    L.push('G1 X54 F12000');
-    L.push('G1 Y265');
-    L.push('M400');
-    L.push('M621 S' + AM + 'A ; release AMS claim');
-  }
-  L.push('; bed leveling skipped for this print (no G29 emitted)');
-  L.push('M109 S' + GC.nozzleTemp + ' ; wait for nozzle temp');
+  L.push('SET_PRESSURE_ADVANCE EXTRUDER=extruder SMOOTH_TIME=' + GC.paSmooth.toFixed(2));
+  L.push('SET_PRESSURE_ADVANCE ADVANCE=' + GC.pa.toFixed(2) + ' ; override pressure advance value');
+  L.push('SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=extruder DISTANCE=' + GC.rotExtruder);
+  L.push('SET_EXTRUDER_ROTATION_DISTANCE EXTRUDER=mixing_stepper DISTANCE=' + GC.rotMixer);
+  L.push('M106 S' + Math.round(GC.fan));
+  L.push('SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=' + GC.scv);
+  L.push('SET_VELOCITY_LIMIT ACCEL=' + GC.accelPrint + ' ; print accel (flat, whole print)');
   L.push('G92 E0');
-  L.push('M975 S1 ; re-asserted before printing');
-  L.push('G1 E-' + GC.retract.toFixed(2) + ' F' + GC.retractF + ' ; retract before prime move');
-  L.push('G1 X18.000 Y1.000 Z' + (S.layer*0.6).toFixed(3) + ' F' + GC.travelF + ' ; prime line start');
-  L.push('G1 E' + GC.retract.toFixed(2) + ' F' + GC.retractF + ' ; un-retract');
-  L.push('G1 Z' + (S.layer*0.5).toFixed(3) + ' F' + GC.travelF);
-  L.push('G1 X239.000 E' + (lineArea(S.bead)*221).toFixed(4) + ' F' + F + ' ; prime line leg 1');
-  L.push('G1 Y12.000 E' + (lineArea(S.bead)*11).toFixed(4) + ' F' + Math.round(F/4) + ' ; prime line leg 2 (wipe)');
-  L.push('G92 E0');
-  L.push('M204 S500 ; first-layer acceleration');
+  const travelF = Math.max(60, Math.round(GC.travelSpeed*60));
+  const zF = Math.max(60, Math.round(GC.zSpeed*60));
   const first = tp.path[0];
-  L.push('G1 X' + PX(first).toFixed(3) + ' Y' + PY(first).toFixed(3) + ' Z' + (S.layer*3).toFixed(3) + ' F' + GC.travelF + ' ; to the start of the loop');
-  L.push('G1 Z' + mm(first.z).toFixed(3) + ' F' + GC.travelF);
-  let fanOn = false, prev = first, total = 0, lastPct = -1;
+  L.push('SET_VELOCITY_LIMIT ACCEL=' + GC.accelTravel + ' ; travel accel');
+  L.push('G1 Z' + (mm(first.z) + GC.zhop).toFixed(3) + ' F' + zF + ' ; rise clear of the plate');
+  L.push('G1 X' + PX(first).toFixed(3) + ' Y' + PY(first).toFixed(3) + ' Z' + mm(first.z).toFixed(3) + ' F' + travelF + ' ; to the start of the loop');
+  L.push('SET_VELOCITY_LIMIT ACCEL=' + GC.accelPrint + ' ; restore print accel');
+  let fanOn = false, prev = first, total = 0;
   const n = tp.path.length;
   for(let i=1;i<n;i++){
     const p = tp.path[i];
@@ -2307,30 +2337,31 @@ function ribbonGcode(o, idx){
     const seg = Math.hypot(ddx, ddy, ddz);
     if(seg < 1e-4){ prev = p; continue; }
     total += seg;
-    if(!fanOn && p.z > S.layer*1.5*MM){ L.push('M106 S255 ; part cooling fan'); fanOn = true; }
+    if(GC.fan > 0 && !fanOn && p.z > S.layer*1.5*MM){ L.push('M106 S' + Math.round(GC.fan) + ' ; part cooling fan'); fanOn = true; }
     L.push('G1 X' + PX(p).toFixed(3) + ' Y' + PY(p).toFixed(3) + ' Z' + mm(p.z).toFixed(3)
          + ' E' + (area*seg).toFixed(4) + ' F' + F);
-    const pct = Math.floor(i/n*100);
-    if(pct !== lastPct && pct%5 === 0){ L.push('M73 P' + pct); lastPct = pct; }
     prev = p;
   }
   L.push('; travels: 0');
-  L.push('M73 P100 R0');
   L.push('M106 S0 ; fan off');
-  L.push('G1 E-' + GC.retract.toFixed(2) + ' F' + GC.retractF + ' ; final retract');
-  const zTop = mm(tp.top);
-  L.push('G1 Z' + (zTop+10).toFixed(3) + ' F' + GC.travelF + ' ; park -- raise 10.0mm straight up in place (no XY move)');
-  L.push('M104 S0 ; nozzle off');
-  L.push('M140 S0 ; bed off');
-  L.push('M106 S0 ; fan off');
-  L.push('M17 S');
-  L.push('M17 Z0.4 ; lower Z motor current before the final clearing move');
-  const zClear = Math.min(zTop + 100, BUILD - 5);
-  L.push('G1 Z' + zClear.toFixed(3) + ' F600 ; clear bed toward base of chamber');
-  L.push('G1 Z' + (zClear-2).toFixed(3) + ' ; back off 2mm to relieve binding');
-  L.push('M400 P100');
-  L.push('M17 R ; restore normal Z motor current');
-  L.push('M84 ; disable motors');
+  /* ── the park raise ──────────────────────────────────────────
+     Straight up from where the last bead ended, a millimetre at a
+     time, with the retraction spread across the whole raise rather
+     than pulled in one go at the top: a wall this fat will not let go
+     of the nozzle if the pressure is yanked, and easing it off over a
+     hundred millimetres is what keeps the top edge from coming with
+     it. */
+  const zEnd = mm(prev.z);
+  const pxEnd = PX(prev).toFixed(3), pyEnd = PY(prev).toFixed(3);
+  const steps = Math.max(1, Math.round(GC.parkRaise/Math.max(GC.parkStep, 0.05)));
+  const dz = GC.parkRaise/steps, dE = GC.parkRetract/steps;
+  L.push('; --- park: raise the toolhead clear of the shelf, retracting over the full raise ---');
+  L.push('G92 E0 ; reset E for the park retraction');
+  L.push('G1 X' + pxEnd + ' Y' + pyEnd + ' Z' + zEnd.toFixed(3) + ' F' + travelF + ' ; hold where the last bead ended');
+  for(let k=1;k<=steps;k++)
+    L.push('G1 X' + pxEnd + ' Y' + pyEnd + ' Z' + (zEnd + dz*k).toFixed(3) + ' E-' + dE.toFixed(4) + ' F' + travelF + ' ; park raise + retract');
+  L.push('; retracted ' + GC.parkRetract.toFixed(1) + 'mm^3 across the ' + GC.parkRaise.toFixed(1) + 'mm park raise, to Z' + (zEnd + GC.parkRaise).toFixed(3));
+  L.push('END_PRINT');
   L.push('; path length ' + total.toFixed(0) + 'mm, ' + (total*area/1000).toFixed(1) + 'cm^3');
   return L.join('\n') + '\n';
 }
@@ -2342,7 +2373,7 @@ function exportGcode(){
     S.ribs.forEach((o, i) => {
       setTimeout(() => {
         const g = ribbonGcode(o, i);
-        if(g){ made++; download('malleable-s1-shelf' + (i+1) + '.gcode', new Blob([g], {type:'text/plain'})); }
+        if(g){ made++; download('malleable-s1-shelf' + (i+1) + '_ginger.gcode', new Blob([g], {type:'text/plain'})); }
         if(i === S.ribs.length-1) say(made ? made + ' gcode file' + (made>1?'s':'') + ' saved' : 'Nothing to slice');
       }, i*350);
     });
