@@ -236,7 +236,7 @@ const S = {
   ribs:[], sel:new Set(), tool:'curve',
   tx:0, ty:0, tz:5, scale:52,
   az:0, el:0,                      // the elevation is home; a tilt springs back to it
-  bead:3, layer:1.5, lap:0.5,      // mm - the mod's fat nozzle
+  bead:5, spread:6, layer:2.5, lap:0.5,   // mm - the Ginger's nozzle, what it lays, how tall
   depth:110,                       // mm off the wall, which is the print height
   blend:7, corner:16,              // mm
   inlet:0,                         // mm - air at the stop; zero and the two beads touch
@@ -262,10 +262,16 @@ function say(t){
    Two beads, overlapped, is the wall. Everything else follows from it:
    the stroke you draw with, where the two passes run, and how far the
    toolpath sits inside the edge you see.                            */
-const strokeMM = () => Math.max(S.bead, 2*S.bead - S.lap);   // 5.5 at the defaults
+/* The opening is 5mm but the clay slumps on the way down, so what
+   lands is 6mm across. Every distance here - how wide the stroke is,
+   where the two passes run, how far the path sits inside the edge you
+   drew - is a distance between laid beads, so all of them are measured
+   in the laid width, never the nozzle's. */
+const BW       = () => Math.max(S.bead, S.spread);           // 6.0 at the defaults
+const strokeMM = () => Math.max(BW(), 2*BW() - S.lap);       // 11.5 at the defaults
 const halfW    = () => strokeMM()*MM/2;                      // units
-const passOff  = () => (S.bead - S.lap)*MM/2;                // +-1.25 mm
-const insetU   = () => S.bead*MM/2;                          // half a bead in from the edge
+const passOff  = () => (BW() - S.lap)*MM/2;                  // +-2.75 mm
+const insetU   = () => BW()*MM/2;                            // half a bead in from the edge
 const blendR   = () => Math.min(S.blend, 16)*MM;             // the arc kernel's radius IS r
 /* Far enough along the path that a neighbouring stretch is not just
    'the line itself' a moment earlier. Below this the blend would eat
@@ -1561,7 +1567,7 @@ function draw(){
   gl.uniform1f(uni.uSeam, S.seam);
   gl.uniform1f(uni.uHalf, halfW());
   gl.uniform1f(uni.uOff, passOff());
-  gl.uniform1f(uni.uHW, S.bead*MM*0.5);
+  gl.uniform1f(uni.uHW, BW()*MM*0.5);
   gl.uniform3fv(uni.uInk, c.ink);
   gl.uniform3fv(uni.uPaper, c.paper);
   gl.clearColor(c.paper[0], c.paper[1], c.paper[2], 1);
@@ -2267,15 +2273,16 @@ function ribbonGcode(o, idx){
   const cx=(x0+x1)/2, cy=(y0+y1)/2;
   const PX = p => GC.originX + mm(p.x - cx), PY = p => GC.originY + mm(p.y - cy);
   const area = passArea(), F = printFeed();
-  const w = mm(x1-x0)+S.bead, d = mm(y1-y0)+S.bead, h = mm(tp.top);
+  const w = mm(x1-x0)+BW(), d = mm(y1-y0)+BW(), h = mm(tp.top);
   const L = [];
   L.push('; Malleable S1 - ribbon shelf ' + (idx+1) + ' of ' + S.ribs.length);
-  L.push('; Mode: SPIRAL VASE | Nozzle: ' + S.bead.toFixed(1) + 'mm bead | Machine: Ginger');
-  L.push('; The drawn stroke is ' + strokeMM().toFixed(1) + 'mm across: two ' + S.bead.toFixed(1)
+  L.push('; Mode: SPIRAL VASE | Nozzle: ' + S.bead.toFixed(1) + 'mm laying a '
+       + BW().toFixed(1) + 'mm bead | Machine: Ginger');
+  L.push('; The drawn stroke is ' + strokeMM().toFixed(1) + 'mm across: two ' + BW().toFixed(1)
        + 'mm beads overlapped by ' + S.lap.toFixed(1) + 'mm.');
   L.push('; One closed loop a lap carries both of them - out along one side at +'
        + (passOff()/MM).toFixed(2) + 'mm, round the cap, back at -' + (passOff()/MM).toFixed(2) + 'mm.');
-  L.push('; bead ' + S.bead.toFixed(1) + ' x ' + S.layer.toFixed(2) + 'mm, pair lays '
+  L.push('; bead ' + BW().toFixed(1) + ' x ' + S.layer.toFixed(2) + 'mm, pair lays '
        + lineArea(strokeMM()).toFixed(3) + 'mm^2 so each pass is ' + area.toFixed(3)
        + 'mm^2 at ' + (F/60).toFixed(1) + 'mm/s -> ' + volRate(F).toFixed(1)
        + 'mm^3/s of a ' + GC.maxVol.toFixed(1) + 'mm^3/s ceiling');
@@ -2503,8 +2510,9 @@ function buildOpts(){
   oRange(g2,'Blend',0,16,0.5, ()=>S.blend, v=>{S.blend=v; markAll();}, v=>v.toFixed(1)+'mm');
   if(innerWidth >= 1240){
     const g3 = oGroup();
-    oRange(g3,'Bead',1.5,8,0.1, ()=>S.bead, v=>{S.bead=v; markAll();}, v=>v.toFixed(1)+'mm');
-    oRange(g3,'Layer',0.4,3,0.05, ()=>S.layer, v=>{S.layer=v;}, v=>v.toFixed(2)+'mm');
+    oRange(g3,'Nozzle',0.4,16,0.1, ()=>S.bead, v=>{S.bead=v; markAll();}, v=>v.toFixed(1)+'mm');
+    oRange(g3,'Lays',0.4,20,0.1, ()=>S.spread, v=>{S.spread=v; markAll();}, v=>BW().toFixed(1)+'mm');
+    oRange(g3,'Layer',0.4,6,0.05, ()=>S.layer, v=>{S.layer=v;}, v=>v.toFixed(2)+'mm');
     g3.appendChild(el('label',null,'Stroke'));
     g3.appendChild(el('output',null,strokeMM().toFixed(1)+'mm'));
   }
@@ -2604,8 +2612,10 @@ function buildPanel(){
       + 'itself and the void it traps gets opened at the crossing.'));
 
   const c = sect('Wall');
-  slider(c,'Bead',1.5,8,0.1, ()=>S.bead, v=>{S.bead=v; markAll();}, v=>v.toFixed(1)+'mm');
-  slider(c,'Layer',0.4,3,0.05, ()=>S.layer, v=>{S.layer=v;}, v=>v.toFixed(2)+'mm');
+  slider(c,'Nozzle',0.4,16,0.1, ()=>S.bead, v=>{S.bead=v; markAll();}, v=>v.toFixed(1)+'mm');
+  slider(c,'Bead lays',0.4,20,0.1, ()=>S.spread, v=>{S.spread=v; markAll();},
+    v=>BW().toFixed(1)+'mm \u00B7 '+lineArea(BW()).toFixed(2)+'mm\u00B2');
+  slider(c,'Layer',0.4,6,0.05, ()=>S.layer, v=>{S.layer=v;}, v=>v.toFixed(2)+'mm');
   slider(c,'Overlap',0,2,0.05, ()=>S.lap, v=>{S.lap=v; markAll();}, v=>v.toFixed(2)+'mm');
   c.appendChild(el('div','hint','Stroke ' + strokeMM().toFixed(1) + 'mm · two passes at ±'
     + (passOff()/MM).toFixed(2) + 'mm · ' + passArea().toFixed(2) + 'mm² each · F' + printFeed()));
