@@ -2101,8 +2101,18 @@ function potGcode(o, idx){
   L.push('; estimated printing time (normal mode) = '+hms(secs));
   return L.join('\n')+'\n';
 }
+/* The clock at the moment the button is pressed, so a morning of
+   exports sorts by name instead of piling up as (1), (2), (3) in the
+   downloads folder. Read once per export, not once per file, or a
+   batch that straddles a second comes out stamped two different ways. */
+const fileStamp = () => {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate())
+       + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+};
 function exportGcode(){
   if(!S.pots.length){ say('Nothing to slice'); return; }
+  const ts = fileStamp();
   say('Slicing '+S.pots.length+' pot'+(S.pots.length>1?'s':'')+'...');
   setTimeout(() => {
     let made = 0;
@@ -2110,7 +2120,7 @@ function exportGcode(){
       setTimeout(() => {
         const g = potGcode(o, i);
         if(g){ made++;
-          download('malleable-cl1-pot'+(i+1)+'_ginger.gcode', new Blob([g], {type:'text/plain'}));
+          download('malleable-cl1-pot'+(i+1)+'_ginger_'+ts+'.gcode', new Blob([g], {type:'text/plain'}));
         }
         if(i === S.pots.length-1)
           say(made ? made+' gcode file'+(made>1?'s':'')+' saved' : 'Nothing to slice');

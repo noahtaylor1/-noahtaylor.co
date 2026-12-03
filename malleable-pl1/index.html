@@ -1364,13 +1364,23 @@ function gcode(){
   L.push('; end');
   return L.join('\n');
 }
+/* The clock at the moment the button is pressed, so a morning of
+   exports sorts by name instead of piling up as (1), (2), (3) in the
+   downloads folder. Read once per export, not once per file, or a
+   batch that straddles a second comes out stamped two different ways. */
+const fileStamp = () => {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate())
+       + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+};
 function exportGcode(){
   say('Writing the path…');
+  const ts = fileStamp();
   setTimeout(() => {
     const blob = new Blob([gcode()], { type:'text/plain' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'pl1-' + S.L + 'x' + S.W + 'x' + S.H + '.gcode';
+    a.download = 'pl1-' + S.L + 'x' + S.W + 'x' + S.H + '_' + ts + '.gcode';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     say('G-code out');
