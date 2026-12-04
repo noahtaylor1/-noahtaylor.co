@@ -1318,17 +1318,23 @@ function gcode(){
          FA.toFixed(3) + '.');
   L.push('G21'); L.push('G90'); L.push('M83');
   L.push('G92 E0');
+  /* The planter is built around (0,0), which as a bed coordinate puts
+     three quarters of it off the plate. Everything written out is
+     carried to the middle of the bed - the same middle the other
+     plates work around. */
+  const BEDX = 500, BEDY = 500;
+  const BX = x => (BEDX + x).toFixed(3), BY = y => (BEDY + y).toFixed(3);
   let px = null, py = null;
   const move = (x, y, z, rate) => {
-    if(px === null){ L.push('G0 Z'+z.toFixed(3)); L.push('G0 X'+x.toFixed(3)+' Y'+y.toFixed(3)); }
+    if(px === null){ L.push('G0 Z'+z.toFixed(3)); L.push('G0 X'+BX(x)+' Y'+BY(y)); }
     else {
       const e = Math.hypot(x-px, y-py)*(rate === undefined ? EPMM : rate);
-      L.push('G1 X'+x.toFixed(3)+' Y'+y.toFixed(3)+' Z'+z.toFixed(3)+' E'+e.toFixed(4));
+      L.push('G1 X'+BX(x)+' Y'+BY(y)+' Z'+z.toFixed(3)+' E'+e.toFixed(4));
     }
     px = x; py = y;
   };
   const jump = (x, y, z) => {
-    L.push('G0 X'+x.toFixed(3)+' Y'+y.toFixed(3)+' Z'+z.toFixed(3));
+    L.push('G0 X'+BX(x)+' Y'+BY(y)+' Z'+z.toFixed(3));
     px = x; py = y;
   };
   /* The floor. Each layer is one spiral, and they run alternately out
