@@ -126,6 +126,31 @@ function say(t, hold){
    ══════════════════════════════════════════════════════════════════ */
 let uid = 1;
 
+/* Drop everything so the lowest point of what is going to be printed
+   sits on Z0. Measured over what is kept, not over the file - a
+   construction plane left under the piece would otherwise set the
+   height and lift the whole thing off the bed. */
+function dropToPlate(objs){
+  let lo = Infinity;
+  for(const o of objs){
+    if(o.role === 'off') continue;
+    const m = o.kind === 'curve' ? o.mesh.min[2] : o.mesh.min[2];
+    if(m < lo) lo = m;
+  }
+  if(!isFinite(lo) || Math.abs(lo) < 1e-6) return 0;
+  for(const o of objs){
+    if(o.kind === 'curve'){
+      for(const p of o.pts) p[2] -= lo;
+      o.mesh.min[2] -= lo; o.mesh.max[2] -= lo;
+    } else {
+      const P = o.mesh.pos;
+      for(let i=2;i<P.length;i+=3) P[i] -= lo;
+      o.mesh.min[2] -= lo; o.mesh.max[2] -= lo;
+    }
+  }
+  return lo;
+}
+
 function loadBuffer(buf, name){
   let doc, scn;
   try { doc = FBXR.parse(buf); scn = FBXR.scene(doc); }
@@ -161,6 +186,20 @@ function loadBuffer(buf, name){
   }
 
   classify(objs);
+  /* ── on the plate ────────────────────────────────────────────
+     A sketch is modelled wherever the person was standing, and
+     comes out of the file at that height: this vase arrives 14mm
+     above the ground plane and the planter 120mm up. The slicer
+     takes Z0 to be the bed - the floor is cut at half a layer and
+     the wall starts at the top of the floor - so a piece that
+     floats loses its bottom entirely, and one that straddles Z0
+     loses everything below it and starts halfway up.
+
+     So the whole scene is dropped together: the planter, every
+     stamp on it and every drawn line, by the same amount, which is
+     what keeps the drawing registered to the surface it was drawn
+     on. A piece already on the plate does not move. */
+  const dropped = dropToPlate(objs);
   readRoles(objs, objs.find(o => o.role === 'base'));
   /* A third of a millimetre on a 700 mm trough is two thousand cells
      across, which is as fine as an 8 mm bead can use. Scale the grid
@@ -184,8 +223,10 @@ function loadBuffer(buf, name){
   const b = objs.find(o => o.role === 'base');
   const n = objs.filter(o => o.role === 'emboss' || o.role === 'deboss').length;
   say(b ? ('Planter ' + Math.round(b.st.size[0]) + ' × ' + Math.round(b.st.size[1]) +
-           ' × ' + Math.round(b.st.size[2]) + ' mm, ' + n + ' on it')
+           ' × ' + Math.round(b.st.size[2]) + ' mm, ' + n + ' on it' +
+           (Math.abs(dropped) > 0.05 ? ' \u00b7 dropped ' + dropped.toFixed(1) + ' mm onto the plate' : ''))
         : 'Nothing in there reads as a planter');
+  S.dropped = dropped;
   if(b) sliceSoon();
 }
 
@@ -1687,14 +1728,29 @@ function buildPath(onDone, onStep){
         const p = pts[i], off = half + shift[i];
         outPts[i] = [p[0] + nX[i]*off, p[1] + nY[i]*off, p[2]];
       }
+      /* ── how close the turns are getting ──────────────────────
+         Measured through space, not down the Z axis. The two are
+         the same on a wall that stands up and wildly different on
+         one that flares: a rim that opens out is nearly horizontal
+         there, so two turns a full layer apart along the surface
+         are a fraction of that apart in height. Read as a Z gap
+         they look like they are about to plough each other; they
+         are in fact lying side by side, which is the whole point of
+         following the shell instead of cutting flat through it.
+         Reading Z alone stopped this vase 311mm under its own rim
+         for turns that were 2.5mm apart in space.
+
+         And judged on the first percentile rather than the single
+         closest pair, because one point of fourteen hundred coming
+         a hair under is noise in the tessellation, not a wall about
+         to be ploughed. */
       if(rings.length){
         const prev = rings[rings.length-1];
-        let worst = Infinity;
-        for(let i=0;i<N;i++){
-          const dz = Math.abs(outPts[i][2] - prev[i][2]);
-          if(dz < worst) worst = dz;
-        }
-        if(worst < floorPitch){ stoppedShort = K - k + 1; break; }
+        const ds = new Float64Array(N);
+        for(let i=0;i<N;i++)
+          ds[i] = Math.hypot(outPts[i][0]-prev[i][0], outPts[i][1]-prev[i][1], outPts[i][2]-prev[i][2]);
+        ds.sort();
+        if(ds[Math.floor(N*0.01)] < floorPitch){ stoppedShort = K - k + 1; break; }
       }
       rings.push(outPts);
       prevShift = shift;
@@ -2506,9 +2562,11 @@ function syncPanel(){
     setH('h-relief', t);
   }
   setH('h-bead', (S.path && S.path.shortBy > 0.5
-    ? 'Stops ' + S.path.shortBy.toFixed(0) + ' mm under the rim on the low side: below that the ' +
-      'turns crowd closer than ' + (S.minPitch > 0 ? S.minPitch : S.layer*0.5).toFixed(1) +
-      ' mm and the nozzle would plough its own last pass.<br>'
+    ? 'Stops ' + S.path.shortBy.toFixed(0) + ' mm under the rim on the low side: above that the ' +
+      'turns come within ' + (S.minPitch > 0 ? S.minPitch : S.layer*0.5).toFixed(1) +
+      ' mm of each other THROUGH SPACE, not just in height, and the nozzle would plough its own ' +
+      'last pass. A flare does not count \u2014 turns a layer apart along a surface that is ' +
+      'nearly flat are close in Z and lying side by side.<br>'
     : '') + 'The wall is one bead. Its centreline runs ' + (BW()/2).toFixed(1) +
        ' mm inside the skin, so the skin the sketch drew is the skin that prints.');
   {
