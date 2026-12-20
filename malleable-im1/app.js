@@ -1766,12 +1766,14 @@ function gcode(){
          'mm^2 at ' + (F/60).toFixed(1) + 'mm/s -> ' + volRate(F).toFixed(1) +
          'mm^3/s of a ' + GC.maxVol.toFixed(1) + 'mm^3/s ceiling');
   L.push('; floor ' + tp.nBase + ' layer' + (tp.nBase > 1 ? 's' : '') +
-         ', one concentric spiral a layer, passes ' + tp.step.toFixed(2) +
-         'mm apart (asked ' + baseGap().toFixed(1) + ', divided down so a whole number of them ' +
-         'lands on the middle instead of stopping short of it; never more than half a bead) ' +
-         'under a ' + BW().toFixed(1) +
-         'mm bead = ' + (BW()-tp.step).toFixed(2) + 'mm of overlap, ' +
-         tp.pass.toFixed(3) + 'mm^2 a pass, corners rounded to ' + S.baseCorner.toFixed(1) + 'mm');
+         ', one unbroken spiral a layer, passes ' +
+         (tp.tweenOK ? tp.laneTight.toFixed(2) + '-' + tp.laneWide.toFixed(2) : tp.step.toFixed(2)) +
+         'mm apart (asked ' + baseGap().toFixed(1) + ', never more than half a bead) under a ' +
+         BW().toFixed(1) + 'mm bead = at least ' + (BW()-tp.laneWide || BW()-tp.step).toFixed(2) +
+         'mm of overlap' +
+         (tp.tweenOK ? ', and a pass carries the lane it is in rather than one figure for all of them'
+                     : ', ' + tp.pass.toFixed(3) + 'mm^2 a pass') +
+         ', corners rounded to ' + S.baseCorner.toFixed(1) + 'mm');
   if(tp.tweenOK)
     L.push('; floor is a TWEEN, not a stack of insets. Two curves that are each right on their own: ' +
            'the middle, which is the shape\'s own ridge offset half a bead each side so it comes out ' +
