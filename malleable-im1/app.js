@@ -328,6 +328,9 @@ function setRole(o, role){
   if(role === 'base'){ for(const q of S.objects) if(q.role === 'base') q.role = 'off'; }
   o.role = role;
   S.path = null;
+  /* the view turns about the planter, so when the planter changes the
+     view follows it - without changing how far out you are zoomed */
+  if(role === 'base'){ recentre(); A.tx = S.tx; A.ty = S.ty; A.tz = S.tz; }
   uploadMeshes(); buildPanel(); sync();
   sliceSoon();
 }
@@ -774,8 +777,27 @@ function bounds(){
   if(x0 === Infinity) return { x0:-100, y0:-100, z0:0, x1:100, y1:100, z1:100 };
   return { x0, y0, z0, x1, y1, z1 };
 }
+/* ── what the view turns about ───────────────────────────────────
+   The planter, not everything in the file. A Gravity Sketch export
+   carries whatever else was on the table that day - this vase came
+   with a drawn line a metre and a half away from it - and turning
+   about the middle of all that swings the piece round the screen
+   instead of spinning it in place, and frames it small. Everything
+   that gets printed is on the planter or stands at most the relief
+   proud of it, so the planter's own box is the piece. */
+function pivotBox(){
+  const b = theBase();
+  if(!b) return bounds();
+  const m = b.mesh.min, x = b.mesh.max;
+  return { x0:m[0], y0:m[1], z0:m[2], x1:x[0], y1:x[1], z1:x[2] };
+}
+/* the middle of it, which is where the orbit sits */
+function recentre(){
+  const q = pivotBox();
+  S.tx = (q.x0+q.x1)/2; S.ty = (q.y0+q.y1)/2; S.tz = (q.z0+q.z1)/2;
+}
 function fitView(){
-  const b = basisOf(S.az, S.el), q = bounds();
+  const b = basisOf(S.az, S.el), q = pivotBox();
   const cx = (q.x0+q.x1)/2, cy = (q.y0+q.y1)/2, cz = (q.z0+q.z1)/2;
   S.tx = cx; S.ty = cy; S.tz = cz;
   let mu = 1, mv = 1;
