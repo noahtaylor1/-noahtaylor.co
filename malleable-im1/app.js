@@ -176,7 +176,7 @@ function loadBuffer(buf, name){
   S.sel = null;
   slicers = new Map();
   uploadMeshes();
-  uploadLines();
+  uploadLines(); uploadBeads();
   fitView();
   A.scale = S.scale; A.tx = S.tx; A.ty = S.ty; A.tz = S.tz;
   document.getElementById('drop').style.display = 'none';
@@ -329,6 +329,8 @@ let gl = null, ok = false;
 let progTri = null, progLine = null, uT = {}, uL = {};
 let bufPos = null, bufNrm = null, bufRole = null, triCount = 0;
 let bufLine = null, lineRuns = [];
+let bufBeadPos = null, bufBeadNrm = null, bufBeadIdx = null, bufRoleBead = null;
+let beadCount = 0, u32 = null;
 let vw = 0, vh = 0, dragging = false;
 
 const VS_TRI = `
@@ -406,6 +408,9 @@ function initGL(){
     uL[k] = gl.getUniformLocation(progLine, k);
   bufPos = gl.createBuffer(); bufNrm = gl.createBuffer(); bufRole = gl.createBuffer();
   bufLine = gl.createBuffer();
+  bufBeadPos = gl.createBuffer(); bufBeadNrm = gl.createBuffer();
+  bufBeadIdx = gl.createBuffer();
+  u32 = gl.getExtension('OES_element_index_uint');
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   ok = true;
@@ -442,6 +447,78 @@ function uploadMeshes(){
   gl.bindBuffer(gl.ARRAY_BUFFER, bufPos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufNrm); gl.bufferData(gl.ARRAY_BUFFER, nrm, gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, bufRole); gl.bufferData(gl.ARRAY_BUFFER, rol, gl.STATIC_DRAW);
+}
+
+/* ── the bead ────────────────────────────────────────────────────
+   The path drawn as the clay it actually is: a ribbon the width of
+   the bead, crowned across its width so two beads a spacing apart
+   intersect each other the way they will on the plate instead of
+   fighting for the same plane. Three vertices across is enough -
+   the silhouette of a laid bead is nearly flat and the roundness
+   is all in the shading, which the normal carries.
+
+   Indexed, because the wall alone is a hundred thousand points and
+   the same points unrolled per triangle is tens of megabytes of
+   buffer for a picture.
+
+   It is the same program the meshes go through, with role 0, so the
+   bead takes the finish colour and the same light as the piece. */
+function uploadBeads(){
+  if(!ok) return;
+  beadCount = 0;
+  if(!S.path) return;
+  const p = S.path.path;
+  const runs = [];
+  let run = [];
+  for(const q of p){
+    if(q.travel){ if(run.length > 1) runs.push(run); run = [q]; continue; }
+    run.push(q);
+  }
+  if(run.length > 1) runs.push(run);
+  if(!runs.length) return;
+
+  let nPt = 0;
+  for(const r of runs) nPt += r.length;
+  const ACROSS = 3;                                  // s = -1, 0, +1
+  const nv = nPt*ACROSS;
+  if(!u32 && nv > 21845) return;                     // no uint indices: no bead view
+  const pos = new Float32Array(nv*3), nrm = new Float32Array(nv*3), rol = new Float32Array(nv);
+  const nIdx = (nPt - runs.length)*(ACROSS-1)*6;
+  const idx = u32 ? new Uint32Array(nIdx) : new Uint16Array(nIdx);
+  const hw = BW()*0.5, crown = S.layer*0.5;
+  let v = 0, ii = 0;
+  for(const r of runs){
+    const base = v;
+    for(let i=0;i<r.length;i++){
+      const a = r[Math.max(0, i-1)], c = r[Math.min(r.length-1, i+1)], q = r[i];
+      let tx = c.x-a.x, ty = c.y-a.y;
+      const tl = Math.hypot(tx, ty);
+      if(tl > 1e-9){ tx /= tl; ty /= tl; } else { tx = 1; ty = 0; }
+      const px = -ty, py = tx;                       // horizontal perpendicular
+      for(let k=0;k<ACROSS;k++){
+        const s = -1 + 2*k/(ACROSS-1);
+        const up = Math.sqrt(Math.max(0, 1 - s*s));
+        pos[v*3]   = q.x + px*hw*s;
+        pos[v*3+1] = q.y + py*hw*s;
+        pos[v*3+2] = q.z - crown*(1 - up);
+        nrm[v*3]   = px*s; nrm[v*3+1] = py*s; nrm[v*3+2] = up;
+        rol[v] = 0;
+        v++;
+      }
+    }
+    for(let i=0;i+1<r.length;i++) for(let k=0;k+1<ACROSS;k++){
+      const a = base + i*ACROSS + k, b = a + ACROSS;
+      idx[ii++] = a;   idx[ii++] = b;   idx[ii++] = b+1;
+      idx[ii++] = a;   idx[ii++] = b+1; idx[ii++] = a+1;
+    }
+  }
+  beadCount = ii;
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufBeadPos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufBeadNrm); gl.bufferData(gl.ARRAY_BUFFER, nrm, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bufBeadIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  if(!bufRoleBead) bufRoleBead = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufRoleBead);
+  gl.bufferData(gl.ARRAY_BUFFER, rol, gl.STATIC_DRAW);
 }
 
 /* The toolpath and the bed, as one line buffer with runs into it. */
@@ -526,6 +603,27 @@ function draw(){
   gl.clearColor(c.paper[0], c.paper[1], c.paper[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+  /* the clay as it will be laid: the bead mesh instead of the sketch */
+  if(S.show === 'bead' && beadCount){
+    gl.useProgram(progTri);
+    setCam(progTri, uT, c);
+    gl.uniform3fv(uT.uInk, c.ink);
+    gl.uniform3fv(uT.uPaper, c.paper);
+    gl.uniform3fv(uT.uMark, c.mark);
+    gl.uniform1f(uT.uDark, c.dark);
+    gl.uniform1f(uT.uSel, 0);
+    gl.uniform4fv(uT.uMat, finMat(S.col));
+    const bb = (buf, loc, n) => {
+      const l = gl.getAttribLocation(progTri, loc);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(l);
+      gl.vertexAttribPointer(l, n, gl.FLOAT, false, 0, 0);
+    };
+    bb(bufBeadPos, 'aPos', 3); bb(bufBeadNrm, 'aNrm', 3); bb(bufRoleBead, 'aRole', 1);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bufBeadIdx);
+    gl.drawElements(gl.TRIANGLES, beadCount, u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+    return;
+  }
   const shaded = S.show !== 'path';
   if(shaded && triCount){
     gl.useProgram(progTri);
@@ -1685,7 +1783,7 @@ function sliceSoon(){
 }
 function slice(){
   const b = theBase();
-  if(!b){ S.path = null; uploadLines(); sync(); return; }
+  if(!b){ S.path = null; uploadLines(); uploadBeads(); sync(); return; }
   if(S.slicing) return;
   S.slicing = true;
   say('Slicing…', true);
@@ -1693,7 +1791,7 @@ function slice(){
     S.slicing = false;
     S.path = res;
     recut();
-    uploadLines(); buildPanel(); sync();
+    uploadLines(); uploadBeads(); buildPanel(); sync();
     if(!res) say('Nothing to slice at these settings', true);
     else say(res.path.length.toLocaleString() + ' moves, ' + Math.round(res.top) + ' mm tall');
   }, p => { say('Slicing ' + Math.round(p*100) + '%', true); });
@@ -2174,7 +2272,7 @@ function buildOpts(){
   const t = TOOLS.find(x => x && x[0] === S.tool);
   optsEl.appendChild(el('div','tname', t ? t[1] : S.tool));
   const g0 = oGroup();
-  oSeg(g0, null, [['Shaded','shaded'], ['Both','both'], ['Path','path']],
+  oSeg(g0, null, [['Shaded','shaded'], ['Both','both'], ['Path','path'], ['Bead','bead']],
        () => S.show, v => { S.show = v; });
   if(S.tool === 'sect'){
     const g = oGroup();
