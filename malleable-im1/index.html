@@ -2,6 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- GitHub Pages serves this page with cache-control: max-age=600, so for
+     ten minutes after a deploy a browser keeps the old copy - and with it
+     the old ?v= stamps, so it never asks for the new scripts and the tool
+     looks like it did not deploy at all. The stamps can only bust the
+     files this page NAMES; they cannot bust this page. Asking the browser
+     to revalidate the document fixes that side of it. -->
+<meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
 <script src="/tint.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Malleable IM1 — import</title>
