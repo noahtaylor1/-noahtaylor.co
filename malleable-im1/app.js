@@ -52,6 +52,25 @@ const GC = {
      carries "maxvol 200.0mm^3/s" beside "FLOW TARGET 270.0mm^3/s
      (width/mult ignored)", and the flow target is what came out. */
   maxVol:200,
+  /* ── the flow target ─────────────────────────────────────────
+     mm^3/s at the print speed, and it is what the machine is
+     actually asked for: the bead's width and layer set where the
+     passes GO, this sets how much goes down them. That is the same
+     split the Rhino exporter writes as "FLOW TARGET 270.0mm^3/s
+     (width/mult ignored)", and it is why these two numbers are
+     allowed to disagree with each other.
+
+     60 is the operator's own figure: what he feeds a 5mm nozzle to
+     get a 7mm bead at a 2.5mm layer, moving at 11mm/s. Taken as
+     geometry those numbers do not agree - 7 x 2.5 of section at
+     11mm/s is 177.7mm^3/s, three times this - so one of the two is
+     not what this plate's bead model thinks it is. The bead that
+     comes out is his; the model is mine. Where they disagree, his
+     wins, and this is where that is written down rather than hidden
+     in a fudged width.
+
+     0 turns it off and the bead's own geometry sets the flow. */
+  flowTarget:60,
   fan:0,
   zhop:1.50, retractF:9000,
   retract:30, unretract:40,
@@ -67,7 +86,9 @@ const S = {
   tool:'orbit', show:'both', sel:null,
   sect:0.5, sectOn:false,
   /* the nozzle and what it lays */
-  bead:5, spread:6, layer:2.5, baseLayers:1, baseGap:0, // baseGap 0 = half a bead, which is as wide as it may be
+  /* the operator's setup: a 5mm nozzle laying a 7mm bead at a 2.5mm
+     layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
+  bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:7,
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
   relief:12, reliefStep:0,       // mm - how far a solid may move the wall, and how fast (0 = a layer)
@@ -113,13 +134,20 @@ const baseGap = () => S.baseGap > 0 ? S.baseGap : BW()*0.45;
 const lineArea = (w, h) => { const t = h || S.layer; return w*t - t*t*(1 - Math.PI/4); };
 const beadArea = () => lineArea(BW());
 const baseArea = () => Math.min(baseGap()*S.layer, laneCap());
+/* What every extrusion is multiplied by to land on the flow target.
+   1 when no target is set. */
+const flowScale = () => {
+  if(!(GC.flowTarget > 0)) return 1;
+  const want = beadArea()*GC.speed;
+  return want > 1e-9 ? GC.flowTarget/want : 1;
+};
 const printFeed = () => {
-  const a = Math.max(beadArea(), baseArea(), 1e-6);
+  const a = Math.max(beadArea(), baseArea(), 1e-6)*flowScale();
   /* floor, not round: F is whole units, and rounding up puts the
      rate a hair over a ceiling that exists to not be gone over */
   return Math.max(30, Math.floor(60*Math.min(GC.speed, GC.maxVol/a)));
 };
-const volRate = f => Math.max(beadArea(), baseArea())*f/60;
+const volRate = f => Math.max(beadArea(), baseArea())*flowScale()*f/60;
 
 const A = { az:S.az, el:S.el, scale:S.scale, tx:0, ty:0, tz:0 };
 const RAD = Math.PI/180;
@@ -1931,7 +1959,7 @@ function gcode(){
   }
   const cx = (x0+x1)/2, cy = (y0+y1)/2;
   const PX = p => GC.originX + (p.x - cx), PY = p => GC.originY + (p.y - cy);
-  const area = beadArea(), aBase = baseArea(), F = printFeed();
+  const area = beadArea(), aBase = baseArea(), F = printFeed(), fScale = flowScale();
   const bTop = baseH() + 1e-9;
   const w = x1-x0, d = y1-y0, h = tp.top;
   const L = [];
@@ -1981,6 +2009,11 @@ function gcode(){
   L.push('; bead ' + BW().toFixed(1) + ' x ' + S.layer.toFixed(2) + 'mm = ' + area.toFixed(3) +
          'mm^2 at ' + (F/60).toFixed(1) + 'mm/s -> ' + volRate(F).toFixed(1) +
          'mm^3/s of a ' + GC.maxVol.toFixed(1) + 'mm^3/s ceiling');
+  if(GC.flowTarget > 0)
+    L.push('; FLOW TARGET ' + GC.flowTarget.toFixed(1) + 'mm^3/s at ' + GC.speed.toFixed(1) +
+           'mm/s - the bead width and layer set where the passes go, this sets how much goes ' +
+           'down them. Every extrusion here is scaled by ' + fScale.toFixed(4) +
+           ' to land on it, so run the machine at 100 percent flow.');
   L.push('; floor ' + tp.nBase + ' layer' + (tp.nBase > 1 ? 's' : '') +
          ', one unbroken spiral a layer, passes ' +
          (tp.tweenOK ? tp.laneTight.toFixed(2) + '-' + tp.laneWide.toFixed(2) : tp.step.toFixed(2)) +
@@ -2085,7 +2118,7 @@ function gcode(){
     const seg = Math.hypot(p.x-prev.x, p.y-prev.y, p.z-prev.z);
     if(seg < 1e-4){ prev = p; continue; }
     total += seg;
-    const aHere = p.z <= bTop ? (p.a || aBase) : area;
+    const aHere = (p.z <= bTop ? (p.a || aBase) : area)*fScale;
     L.push('G1 X' + PX(p).toFixed(3) + ' Y' + PY(p).toFixed(3) + ' Z' + p.z.toFixed(3) +
            ' E' + (aHere*seg).toFixed(4) + ' F' + F);
     prev = p;
@@ -2109,7 +2142,7 @@ function gcode(){
     L.push('G1 X' + pxEnd + ' Y' + pyEnd + ' Z' + (zEnd + dz*k).toFixed(3) +
            ' E-' + dE.toFixed(4) + ' F' + travelF + ' ; park raise + retract');
   L.push('END_PRINT');
-  L.push('; path length ' + total.toFixed(0) + 'mm, ' + (total*area/1000).toFixed(1) + 'cm^3');
+  L.push('; path length ' + total.toFixed(0) + 'mm, ' + (total*area*fScale/1000).toFixed(1) + 'cm^3');
   return L.join('\n') + '\n';
 }
 const fileStamp = () => {
