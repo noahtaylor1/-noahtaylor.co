@@ -1963,6 +1963,7 @@ function gcode(){
   const cx = (x0+x1)/2, cy = (y0+y1)/2;
   const PX = p => GC.originX + (p.x - cx), PY = p => GC.originY + (p.y - cy);
   const area = beadArea(), aBase = baseArea(), F = printFeed(), fScale = flowScale();
+  const flat = GC.flowTarget > 0;
   const bTop = baseH() + 1e-9;
   const w = x1-x0, d = y1-y0, h = tp.top;
   const L = [];
@@ -2014,9 +2015,10 @@ function gcode(){
          'mm^3/s of a ' + GC.maxVol.toFixed(1) + 'mm^3/s ceiling');
   if(GC.flowTarget > 0)
     L.push('; FLOW TARGET ' + GC.flowTarget.toFixed(1) + 'mm^3/s at ' + GC.speed.toFixed(1) +
-           'mm/s - the bead width and layer set where the passes go, this sets how much goes ' +
-           'down them. Every extrusion here is scaled by ' + fScale.toFixed(4) +
-           ' to land on it, so run the machine at 100 percent flow.');
+           'mm/s, flat - floor and wall alike, every move the same. The bead width and the ' +
+           'pass spacing decide where the passes go; they do not decide how much goes down ' +
+           'each one. Scaled by ' + fScale.toFixed(4) + ' off the ' + area.toFixed(3) +
+           'mm^2 the geometry would have asked for, so run the machine at 100 percent flow.');
   L.push('; floor ' + tp.nBase + ' layer' + (tp.nBase > 1 ? 's' : '') +
          ', one unbroken spiral a layer, passes ' +
          (tp.tweenOK ? tp.laneTight.toFixed(2) + '-' + tp.laneWide.toFixed(2) : tp.step.toFixed(2)) +
@@ -2048,6 +2050,12 @@ function gcode(){
          'which puts the one step a spiral cannot avoid on the cap instead of halfway down the slot, ' +
          'and ends on the outermost loop, which is then walked whole because its bead has to reach the ' +
          'skin the whole way round. The whole bottom is a single line - no second path is added anywhere.');
+  if(flat)
+    L.push('; the sliver any set of passes leaves against a curved skin (' +
+           tp.leftoverMM2.toFixed(0) + 'mm^2 here) is NOT topped up: the flow is held flat, so ' +
+           'a bead cannot be swelled to cover what its neighbours missed. Close the passes up ' +
+           'if that matters, or clear the flow target and let each pass carry its own lane.');
+  else
   L.push('; the sliver any set of passes leaves against a curved skin (' + tp.leftoverMM2.toFixed(0) +
          'mm^2 here) is not given a path of its own: it is handed to the bead running beside it ' +
          'as extra material, which comes out fatter and spreads into it' +
@@ -2121,7 +2129,13 @@ function gcode(){
     const seg = Math.hypot(p.x-prev.x, p.y-prev.y, p.z-prev.z);
     if(seg < 1e-4){ prev = p; continue; }
     total += seg;
-    const aHere = (p.z <= bTop ? (p.a || aBase) : area)*fScale;
+    /* With a flow target set, the flow IS the target - flat, floor
+       and wall alike, which is what "width/mult ignored" means on
+       the Rhino exporter's own FLOW TARGET line. The bead width and
+       the pass spacing still decide where the passes go; they stop
+       deciding how much goes down each one. Without a target, the
+       floor's passes carry the lane each is actually in. */
+    const aHere = flat ? area*fScale : (p.z <= bTop ? (p.a || aBase) : area)*fScale;
     L.push('G1 X' + PX(p).toFixed(3) + ' Y' + PY(p).toFixed(3) + ' Z' + p.z.toFixed(3) +
            ' E' + (aHere*seg).toFixed(4) + ' F' + F);
     prev = p;
