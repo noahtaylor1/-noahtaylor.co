@@ -1153,7 +1153,8 @@ function buildPath(onDone, onStep){
   const path = [];
   let last = null, top = bh, dropped = 0, laid = 0, rimWarn = null;
   let stepUsed = baseGap(), shortBy = 0, gapFilled = 0, leftoverMM2 = 0, unfitMM2 = 0;
-  let tweenOK = 0, inset = 0, axisMM = 0, lanes = 0, laneWide = 0, laneTight = 0, tweenErr = null;
+  let tweenOK = 0, inset = 0, axisMM = 0, lanes = 0, laneWide = 0, laneTight = 0, tweenErr = null
+  let holeMax = 0;
   const aBead = beadArea();
 
   /* the region at one height, as a signed distance over the footprint.
@@ -1456,7 +1457,15 @@ function buildPath(onDone, onStep){
         const need = Math.max(0, S.holeGap + BW() - ln[i]);
         const grow = j >= 0 ? need + S.drainWiden*(j/Math.max(1, drainIn-1)) : need;
         const fade = j >= 0 ? 1 - j/drainIn : 1 + j/drainOut;
-        const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*grow*Math.max(0, fade);
+        /* A pass can only lean as far as the lane it is in, less the
+           gap it must keep: lean further and it crosses the pass it
+           was leaning away from. So the hole a weave can open has a
+           ceiling, 2*lane - bead - minGap, and asking for more than
+           that gets the most the lane allows rather than an overlap.
+           The panel says what that ceiling is on this floor. */
+        const room = Math.max(0, ln[i] - S.minGap);
+        let wob = Math.sin(2*Math.PI*drainCyc*(i/K))*grow*Math.max(0, fade);
+        wob = Math.max(-room, Math.min(room, wob));
         qx += tx[i]*wob; qy += ty[i]*wob;
       }
       pts.push([qx, qy]);
@@ -1488,7 +1497,10 @@ function buildPath(onDone, onStep){
          half bead it owns out to the skin */
       areas.push(Math.min((half + ln[j]*0.5*t)*S.layer, laneCap()));
     }
-    return { pts, areas, axis, n, maxD, minD };
+    /* the biggest hole this floor's tightest lane can open */
+    let holeMax = Infinity;
+    for(let i=0;i<K;i++) holeMax = Math.min(holeMax, 2*ln[i] - BW() - S.minGap);
+    return { pts, areas, axis, n, maxD, minD, holeMax: Math.max(0, holeMax) };
   }
 
   /* ── the floor ───────────────────────────────────────────────────
@@ -1533,7 +1545,7 @@ function buildPath(onDone, onStep){
     let pts = null, areas = null;
     if(tw){
       pts = tw.pts; areas = tw.areas;
-      tweenOK++; axisMM = G.loopLen(tw.axis); lanes = tw.n;
+      tweenOK++; axisMM = G.loopLen(tw.axis); lanes = tw.n; holeMax = tw.holeMax;
       laneWide = tw.maxD/tw.n; laneTight = tw.minD/tw.n;
     } else {
       inset++;
@@ -2021,7 +2033,7 @@ function buildPath(onDone, onStep){
     if(path.length < 8) return onDone(null);
     onDone({ path, top, step:stepUsed, pass:stepUsed*S.layer, dropped, rings: npRings, warn: rimWarn,
              shortBy, gapFilled, leftoverMM2, unfitMM2,
-             tweenOK, inset, axisMM, lanes, laneWide, laneTight, tweenErr,
+             tweenOK, inset, axisMM, lanes, laneWide, laneTight, tweenErr, holeMax,
              nonplanar: npUsed, nBase, nWall: laid });
   }
   step();
@@ -2836,6 +2848,17 @@ function syncPanel(){
           'more than a ' + BW().toFixed(1) + ' mm bead can hold (' + laneCap().toFixed(1) +
           ' mm\u00b2), so the extrusion is held at what the bead takes and the rest of the lane is ' +
           'left open rather than piled into a ridge.</span>'
+        : '') +
+      (tw && S.holeGap > 0
+        ? (S.holeGap > S.path.holeMax + 0.01
+            ? '<br><span class="warn">Holes held to ' + S.path.holeMax.toFixed(2) + ' mm, not the ' +
+              S.holeGap.toFixed(1) + ' asked. A pass can only lean as far as its lane less the ' +
+              S.minGap.toFixed(1) + ' mm it must keep clear, so the widest hole a weave can open ' +
+              'here is 2\u00d7' + (S.path.laneTight||0).toFixed(2) + ' \u2212 ' + BW().toFixed(1) +
+              ' \u2212 ' + S.minGap.toFixed(1) + '. Wider needs fewer passes, not more lean.</span>'
+            : '<br>Holes ' + S.holeGap.toFixed(1) + ' mm of clear floor, round the edge and at ' +
+              'both ends of the centre slot. The widest this floor can open is ' +
+              S.path.holeMax.toFixed(2) + ' mm.')
         : '') +
       (tw
         ? '<br>The floor is a tween, not a stack of insets. The middle is a slot exactly one ' +
