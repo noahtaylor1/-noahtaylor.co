@@ -90,7 +90,7 @@ const S = {
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
   drain:4.2,                     // mm the drain pass weaves either way; 0 = no drainage
-  drainWiden:2,                  // mm the weave opens out by as it goes inward
+  drainWiden:3,                  // mm the weave opens out by as it goes inward
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
   relief:12, reliefStep:0,       // mm - how far a solid may move the wall, and how fast (0 = a layer)
@@ -1392,7 +1392,7 @@ function buildPath(onDone, onStep){
        turn does and the spiral stays continuous. */
     const drainAmp = S.drain > 0 ? S.drain : 0;
     const drainK = Math.max(0, n - 3);
-    const drainSpan = Math.max(1, Math.min(6, drainK + 1));
+    const drainSpan = Math.max(1, Math.min(12, drainK + 1));
     const drainCyc = Math.max(2, Math.round(G.loopLen(O0)/Math.max(BW()*36, 1)));
 
     const pts = [], areas = [];
@@ -1409,8 +1409,8 @@ function buildPath(onDone, onStep){
 
            It opens out as it goes in - widened toward the middle by
            `drainWiden` - and still returns to nothing by the sixth,
-           so there is no step at the far end of it. Six is as far as
-           it goes: carried all the way to the centre it swamps the
+           so there is no step at the far end of it. Twelve is as far
+           as it goes: carried all the way to the centre it swamps the
            slot, which is a 2.5mm feature and cannot take a 6mm
            wave. */
         const j = drainK - k;                       // passes inward
