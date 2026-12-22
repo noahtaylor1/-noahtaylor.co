@@ -1391,15 +1391,28 @@ function buildPath(onDone, onStep){
        Whole cycles only, so the weave closes on itself where the
        turn does and the spiral stays continuous. */
     const drainAmp = S.drain > 0 ? S.drain : 0;
-    const drainK = Math.max(0, n - 3);
-    const drainSpan = Math.max(1, Math.min(12, drainK + 1));
+    /* six passes in from the edge, so the outermost five and the
+       lap that follows them are never touched: the edge of the
+       floor stays exactly the edge the outline drew. */
+    const drainK = Math.max(0, n - 6);
+    const drainIn  = Math.max(1, Math.min(12, drainK + 1));   // passes it fades over, inward
+    /* and outward: 1 means the drain pass is the outermost one that
+       weaves at all. It has to be, for the parting to survive - the
+       pocket IS the drain pass pulling away from the pass outside
+       it, so anything that leans with it closes the pocket by the
+       same amount it leans. Tweened outward over three, the parting
+       went from 5.0mm of clear floor to 1.5. They are the same
+       degree of freedom, and the parting wins. The edge is kept
+       clean by distance instead: six passes in, so the outermost
+       five and the lap after them never move. */
+    const drainOut = 1;
     const drainCyc = Math.max(2, Math.round(G.loopLen(O0)/Math.max(BW()*36, 1)));
 
     const pts = [], areas = [];
     for(let k=0;k<n;k++) for(let i=0;i<K;i++){
       const v = (k + i/K)/n;
       let qx = sx[i] + (O[i][0]-sx[i])*v, qy = sy[i] + (O[i][1]-sy[i])*v;
-      if(drainAmp > 0 && k <= drainK && k > drainK - drainSpan){
+      if(drainAmp > 0 && k > drainK - drainIn && k < drainK + drainOut){
         /* Spread over six passes going inwards rather than landing
            on one. The pocket is the gap between the drain pass and
            the pass outside it, which does not weave, and that stays
@@ -1413,10 +1426,10 @@ function buildPath(onDone, onStep){
            as it goes: carried all the way to the centre it swamps the
            slot, which is a 2.5mm feature and cannot take a 6mm
            wave. */
-        const j = drainK - k;                       // passes inward
-        const grow = drainAmp + S.drainWiden*(j/Math.max(1, drainSpan-1));
-        const fade = 1 - j/drainSpan;
-        const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*grow*fade;
+        const j = drainK - k;                       // + inward, - outward
+        const grow = j >= 0 ? drainAmp + S.drainWiden*(j/Math.max(1, drainIn-1)) : drainAmp;
+        const fade = j >= 0 ? 1 - j/drainIn : 1 + j/drainOut;
+        const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*grow*Math.max(0, fade);
         qx += tx[i]*wob; qy += ty[i]*wob;
       }
       pts.push([qx, qy]);
