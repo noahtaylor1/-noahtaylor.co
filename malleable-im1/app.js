@@ -35,7 +35,14 @@ const GC = {
   accelPrint:500, accelTravel:1000, scv:3,
   pa:0.30, paSmooth:0.50,
   rotExtruder:456, rotMixer:8000,
-  maxVol:200,
+  /* What the auger will push through a 5mm nozzle and keep a clean
+     bead: the number the operator runs the machine at, not a guess.
+     It is the ceiling that sets the feed, not `speed` above - the
+     feed is whichever of the two binds first, so at a 6mm bead and a
+     2.5mm layer (13.66mm^2) this holds the move to 4.4mm/s and
+     `speed` never comes into it. Thin the bead or the layer and the
+     machine is allowed to go faster on its own. */
+  maxVol:60,
   fan:0,
   zhop:1.50, retractF:9000,
   retract:30, unretract:40,
@@ -99,7 +106,9 @@ const beadArea = () => lineArea(BW());
 const baseArea = () => Math.min(baseGap()*S.layer, laneCap());
 const printFeed = () => {
   const a = Math.max(beadArea(), baseArea(), 1e-6);
-  return Math.max(30, Math.round(60*Math.min(GC.speed, GC.maxVol/a)));
+  /* floor, not round: F is whole units, and rounding up puts the
+     rate a hair over a ceiling that exists to not be gone over */
+  return Math.max(30, Math.floor(60*Math.min(GC.speed, GC.maxVol/a)));
 };
 const volRate = f => Math.max(beadArea(), baseArea())*f/60;
 
