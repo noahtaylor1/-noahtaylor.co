@@ -91,6 +91,7 @@ const S = {
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
   drain:5.2,                     // mm the drain pass weaves either way; 0 = no drainage
   drainWiden:3,                  // mm the weave opens out by as it goes inward
+  minGap:1,                      // mm - the closest any two passes may come
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
   relief:12, reliefStep:0,       // mm - how far a solid may move the wall, and how fast (0 = a layer)
@@ -1410,7 +1411,20 @@ function buildPath(onDone, onStep){
 
     const pts = [], areas = [];
     for(let k=0;k<n;k++) for(let i=0;i<K;i++){
-      const v = (k + i/K)/n;
+      /* The last turn used to climb all the way onto the outermost
+         loop, meeting it at nothing, and the two then ran together
+         for the length of the closing ramp. Held a millimetre short
+         of it instead: the loop is still walked whole, the spiral
+         still ends beside it, and no two passes anywhere in the
+         floor come closer than that. */
+      /* held back along the tie, and the tie is not quite the
+         shortest way between two passes - where the ties fan at a
+         corner the two curves come a little closer than their tie
+         separation says. A quarter again of headroom covers the
+         difference and the measured closest approach clears the
+         millimetre. */
+      const vCap = dst[i] > 1e-6 ? 1 - S.minGap*1.25/dst[i] : 1;
+      const v = Math.min((k + i/K)/n, vCap);
       let qx = sx[i] + (O[i][0]-sx[i])*v, qy = sy[i] + (O[i][1]-sy[i])*v;
       if(drainAmp > 0 && k > drainK - drainIn && k < drainK + drainOut){
         /* Spread over six passes going inwards rather than landing
