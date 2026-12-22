@@ -89,6 +89,7 @@ const S = {
   /* the operator's setup: a 5mm nozzle laying a 7mm bead at a 2.5mm
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
+  wobble:true,                   // the drainage weave, on or off
   drain:5.2,                     // mm the drain pass weaves either way; 0 = no drainage
   drainWiden:3,                  // mm the weave opens out by as it goes inward
   minGap:1,                      // mm - the closest any two passes may come
@@ -1391,7 +1392,7 @@ function buildPath(onDone, onStep){
 
        Whole cycles only, so the weave closes on itself where the
        turn does and the spiral stays continuous. */
-    const drainAmp = S.drain > 0 ? S.drain : 0;
+    const drainAmp = (S.wobble && S.drain > 0) ? S.drain : 0;
     /* six passes in from the edge, so the outermost five and the
        lap that follows them are never touched: the edge of the
        floor stays exactly the edge the outline drew. */
@@ -2598,6 +2599,22 @@ function numRow(parent, label, unit, get, set, gain){
   parent.appendChild(row);
   return i;
 }
+/* A two-state switch in the inspector, laid out like a numRow so
+   the labels line up with the numbers under them. */
+function segRow(parent, label, opts, get, set){
+  const row = el('div','row');
+  row.appendChild(el('label', null, label));
+  const seg = el('div','seg');
+  for(const [lbl, val] of opts){
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = lbl;
+    b.setAttribute('aria-pressed', String(get() === val));
+    b.onclick = () => { set(val); buildPanel(); sync(); sliceSoon(); };
+    seg.appendChild(b);
+  }
+  row.appendChild(seg);
+  parent.appendChild(row);
+}
 function sect(title){
   const s = el('div','sect');
   if(title) s.appendChild(el('h2', null, title));
@@ -2707,6 +2724,8 @@ function buildPanel(){
          v => { S.baseGap = Math.max(0.5, Math.min(120, v)); }, 0.05);
   numRow(s4, 'Corner', 'mm', () => S.baseCorner,
          v => { S.baseCorner = Math.max(0, Math.min(20, v)); }, 0.05);
+  segRow(s4, 'Wobble', [['On', true], ['Off', false]],
+         () => !!S.wobble, v => { S.wobble = v; });
   numRow(s4, 'Drain', 'mm', () => S.drain,
          v => { S.drain = Math.max(0, Math.min(20, v)); }, 0.05);
   s4.appendChild(el('p','hint','')).id = 'h-floor';
@@ -2977,6 +2996,22 @@ setTool('orbit');
 buildPanel();
 sync();
 requestAnimationFrame(frame);
+/* ── the sample ──────────────────────────────────────────────────
+   A planter baked into the page, so the plate opens with something
+   on it and nothing has to be dragged onto it. Dropping a file of
+   your own replaces it. If it is not there, or the fetch fails, the
+   plate just opens empty as it always did. */
+(function(){
+  fetch('sample/planter.fbx')
+    .then(function(r){ return r.ok ? r.arrayBuffer() : null; })
+    .then(function(buf){
+      if(!buf || S.objects.length) return;        // someone got there first
+      try { loadBuffer(buf, 'FIELD_planter_1.fbx'); }
+      catch(e){ console.error('sample:', e); }
+    })
+    .catch(function(){});
+})();
+
 window.IM1 = { S, A, loadBuffer, slice, gcode, G, FBXR, setView, fitView, buildSkin, skinStl, exportStl,
                 redraw(){ resize(); draw(); overlay(); rulers(); } };
 
