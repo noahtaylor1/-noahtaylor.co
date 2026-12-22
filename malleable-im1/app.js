@@ -88,7 +88,7 @@ const S = {
   /* the nozzle and what it lays */
   /* the operator's setup: a 5mm nozzle laying a 7mm bead at a 2.5mm
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
-  bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:7,
+  bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
   relief:12, reliefStep:0,       // mm - how far a solid may move the wall, and how fast (0 = a layer)
@@ -127,7 +127,10 @@ const baseH = () => Math.max(1, Math.round(S.baseLayers))*S.layer;
      comes out open instead of over-extruded. */
 const gapCap = () => BW();              // where two passes stop touching
 const laneCap = () => lineArea(BW());   // the most one pass can carry
-const baseGap = () => S.baseGap > 0 ? S.baseGap : BW()*0.45;
+/* 0 means "follow the bead": the passes are laid a bead apart, so
+   they just touch and the floor closes with nothing doubled. Set a
+   number and that number is what is laid, tighter or wider. */
+const baseGap = () => S.baseGap > 0 ? S.baseGap : BW();
 /* A laid bead is a rectangle with half-round ends; a base pass is
    pressed between its neighbours, so it is a plain rectangle of
    exactly the floor its spacing has to fill. */
@@ -2683,12 +2686,16 @@ function syncPanel(){
         ? '<br><span class="warn">Wider than a bead: the passes do not touch, so the floor has ' +
           'gaps down it and will not hold water. Say so on purpose or bring it under ' +
           BW().toFixed(1) + ' mm.</span>'
-        : hi > gapCap()*0.5
-          ? '<br>Wider than half a bead, which is as far as the old inset floor could go. The ' +
-            'tween has no sliver in the middle to close, so this is fine \u2014 the passes still ' +
-            'overlap by ' + (BW()-hi).toFixed(2) + ' mm.'
-          : '') +
-      (baseGap()*S.layer > laneCap() + 1e-9
+        : hi > gapCap()*0.97
+          ? '<br>A bead apart: the passes just touch, which closes the floor with nothing laid ' +
+            'twice. The rounded ends of a bead still leave a little between them, and that is ' +
+            'what the leftover fill below picks up.'
+          : hi > gapCap()*0.5
+            ? '<br>Wider than half a bead, which is as far as the old inset floor could go. The ' +
+              'tween has no sliver in the middle to close, so this is fine \u2014 the passes ' +
+              'still overlap by ' + (BW()-hi).toFixed(2) + ' mm.'
+            : '') +
+      (baseGap() > gapCap() + 1e-9
         ? '<br><span class="warn">A lane ' + (baseGap()*S.layer).toFixed(1) + ' mm\u00b2 wide is ' +
           'more than a ' + BW().toFixed(1) + ' mm bead can hold (' + laneCap().toFixed(1) +
           ' mm\u00b2), so the extrusion is held at what the bead takes and the rest of the lane is ' +
