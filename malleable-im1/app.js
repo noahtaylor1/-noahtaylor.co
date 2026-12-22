@@ -90,6 +90,7 @@ const S = {
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
   drain:4.2,                     // mm the drain pass weaves either way; 0 = no drainage
+  drainWiden:2,                  // mm the weave opens out by as it goes inward
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
   relief:12, reliefStep:0,       // mm - how far a solid may move the wall, and how fast (0 = a layer)
@@ -1391,14 +1392,31 @@ function buildPath(onDone, onStep){
        turn does and the spiral stays continuous. */
     const drainAmp = S.drain > 0 ? S.drain : 0;
     const drainK = Math.max(0, n - 3);
+    const drainSpan = Math.max(1, Math.min(6, drainK + 1));
     const drainCyc = Math.max(2, Math.round(G.loopLen(O0)/Math.max(BW()*36, 1)));
 
     const pts = [], areas = [];
     for(let k=0;k<n;k++) for(let i=0;i<K;i++){
       const v = (k + i/K)/n;
       let qx = sx[i] + (O[i][0]-sx[i])*v, qy = sy[i] + (O[i][1]-sy[i])*v;
-      if(drainAmp > 0 && k === drainK){
-        const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*drainAmp;
+      if(drainAmp > 0 && k <= drainK && k > drainK - drainSpan){
+        /* Spread over six passes going inwards rather than landing
+           on one. The pocket is the gap between the drain pass and
+           the pass outside it, which does not weave, and that stays
+           full size; behind it the weave leans the same way and
+           fades out, so no two neighbours shift much against each
+           other and the shove that pays for the pocket is shared.
+
+           It opens out as it goes in - widened toward the middle by
+           `drainWiden` - and still returns to nothing by the sixth,
+           so there is no step at the far end of it. Six is as far as
+           it goes: carried all the way to the centre it swamps the
+           slot, which is a 2.5mm feature and cannot take a 6mm
+           wave. */
+        const j = drainK - k;                       // passes inward
+        const grow = drainAmp + S.drainWiden*(j/Math.max(1, drainSpan-1));
+        const fade = 1 - j/drainSpan;
+        const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*grow*fade;
         qx += tx[i]*wob; qy += ty[i]*wob;
       }
       pts.push([qx, qy]);
