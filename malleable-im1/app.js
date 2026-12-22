@@ -66,23 +66,37 @@ const S = {
 };
 const BW = () => Math.max(S.bead, S.spread);
 const baseH = () => Math.max(1, Math.round(S.baseLayers))*S.layer;
-/* How close the floor's concentric passes run. Half a bead is not a
-   taste, it is the closure condition: the last sliver left in the
-   middle of a trough is as wide as twice the spacing, and the two
-   sides of it are only laid down if a bead reaches across. Spacing a
-   whole bead apart looks economical and leaves a four millimetre
-   slot the length of the pot - which is the gap that was there.
-   Asking for more than half a bead is therefore refused rather than
-   obeyed. The clay does not change: a pass carries the lane it
-   covers, so twice as many passes each carry half as much. */
-const gapCap = () => BW()*0.5;          // the hard limit: two sides a bead apart just touch
-const baseGap = () => Math.min(S.baseGap > 0 ? S.baseGap : BW()*0.45, gapCap());
+/* How far apart the floor's passes run. This used to be held to half
+   a bead and anything wider was refused rather than obeyed, which
+   was right when the floor was built by insetting a contour over and
+   over: the last sliver left in the middle came out twice the
+   spacing across, so only a spacing of half a bead let the two sides
+   of it meet. The tween has no such sliver - the middle is a slot
+   exactly one bead wide by construction - so the old limit was
+   holding the number down for a reason that no longer applies, and
+   typing 8 into a box that quietly gave you 3 is worse than refusing
+   it. What you ask for is what is laid.
+
+   Two things still change as it opens up, and both are said in the
+   panel rather than enforced:
+
+   - at a bead apart the passes just touch. Wider than that and the
+     floor has gaps down it: fine for a planter bottom that wants to
+     drain or a piece that wants the look, not fine for watertight.
+   - a pass carries the lane it covers, so a wider spacing means more
+     clay through the same nozzle. Past the point where a bead of its
+     own width can hold that lane, the clay is held back to what the
+     bead can take rather than piled into a ridge, and the floor
+     comes out open instead of over-extruded. */
+const gapCap = () => BW();              // where two passes stop touching
+const laneCap = () => lineArea(BW());   // the most one pass can carry
+const baseGap = () => S.baseGap > 0 ? S.baseGap : BW()*0.45;
 /* A laid bead is a rectangle with half-round ends; a base pass is
    pressed between its neighbours, so it is a plain rectangle of
    exactly the floor its spacing has to fill. */
 const lineArea = (w, h) => { const t = h || S.layer; return w*t - t*t*(1 - Math.PI/4); };
 const beadArea = () => lineArea(BW());
-const baseArea = () => baseGap()*S.layer;
+const baseArea = () => Math.min(baseGap()*S.layer, laneCap());
 const printFeed = () => {
   const a = Math.max(beadArea(), baseArea(), 1e-6);
   return Math.max(30, Math.round(60*Math.min(GC.speed, GC.maxVol/a)));
@@ -1306,7 +1320,10 @@ function buildPath(onDone, onStep){
       } else if(k === n-1){
         w = ln[i]*(1 - (i/K)*0.5);
       }
-      areas.push(w*S.layer);
+      /* a bead will only hold so much: past that the lane is wider
+         than the nozzle can fill and the floor is meant to come out
+         open, not piled into a ridge */
+      areas.push(Math.min(w*S.layer, laneCap()));
     }
     /* and the outermost loop whole, because its bead has to reach the
        skin the whole way round and a turn that climbs onto it only
@@ -1318,7 +1335,7 @@ function buildPath(onDone, onStep){
          between them, and opens to half a lane clear by the time it
          comes round - so that is the clay it carries, on top of the
          half bead it owns out to the skin */
-      areas.push((half + ln[j]*0.5*t)*S.layer);
+      areas.push(Math.min((half + ln[j]*0.5*t)*S.layer, laneCap()));
     }
     return { pts, areas, axis, n, maxD, minD };
   }
@@ -1373,7 +1390,7 @@ function buildPath(onDone, onStep){
     const nPass = Math.max(1, Math.ceil(span/gap - 1e-9));
     const step = span/nPass;
     stepUsed = step;
-    const aLane = step*S.layer;
+    const aLane = Math.min(step*S.layer, laneCap());
     round = Math.max(0, S.baseCorner);
     /* A loop is a pass only if there is room to walk round it. Inset
        to the very bottom of the trough and the two sides of the
@@ -1542,7 +1559,12 @@ function buildPath(onDone, onStep){
        fatter. A bead will only take so much, so anything that will
        not fit is counted and said in the header rather than
        quietly dropped. */
-    if(path.length - from > 8){
+    /* Only when the floor was meant to close. Asked for passes wider
+       apart than a bead, the gap between them IS the floor that was
+       asked for - handing it to the beads either side would swell
+       every one of them to the ceiling trying to fill a floor that is
+       open on purpose, and then report most of it as unfilled. */
+    if(path.length - from > 8 && baseGap() <= gapCap()){
       const n0 = path.length - from;
       const polys = [[]];
       for(let i=from;i<path.length;i++){
@@ -1944,9 +1966,12 @@ function gcode(){
   L.push('; floor ' + tp.nBase + ' layer' + (tp.nBase > 1 ? 's' : '') +
          ', one unbroken spiral a layer, passes ' +
          (tp.tweenOK ? tp.laneTight.toFixed(2) + '-' + tp.laneWide.toFixed(2) : tp.step.toFixed(2)) +
-         'mm apart (asked ' + baseGap().toFixed(1) + ', never more than half a bead) under a ' +
-         BW().toFixed(1) + 'mm bead = at least ' + (BW()-tp.laneWide || BW()-tp.step).toFixed(2) +
-         'mm of overlap' +
+         'mm apart (asked ' + baseGap().toFixed(1) + ') under a ' +
+         BW().toFixed(1) + 'mm bead = ' +
+         ((BW() - (tp.laneWide || tp.step)) >= 0
+           ? 'at least ' + (BW()-(tp.laneWide || tp.step)).toFixed(2) + 'mm of overlap'
+           : 'a gap of up to ' + ((tp.laneWide || tp.step)-BW()).toFixed(2) +
+             'mm between passes - this floor does not close') +
          (tp.tweenOK ? ', and a pass carries the lane it is in rather than one figure for all of them'
                      : ', ' + tp.pass.toFixed(3) + 'mm^2 a pass') +
          ', corners rounded to ' + S.baseCorner.toFixed(1) + 'mm');
@@ -2522,7 +2547,7 @@ function buildPanel(){
   numRow(s4, 'Layers', '', () => Math.round(S.baseLayers),
          v => { S.baseLayers = Math.max(1, Math.min(40, Math.round(v))); }, 0.08);
   numRow(s4, 'Pass spacing', 'mm', () => baseGap(),
-         v => { S.baseGap = Math.max(0.5, Math.min(30, v)); }, 0.05);
+         v => { S.baseGap = Math.max(0.5, Math.min(120, v)); }, 0.05);
   numRow(s4, 'Corner', 'mm', () => S.baseCorner,
          v => { S.baseCorner = Math.max(0, Math.min(20, v)); }, 0.05);
   s4.appendChild(el('p','hint','')).id = 'h-floor';
@@ -2599,9 +2624,24 @@ function syncPanel(){
       (tw ? 'Passes ' + lo.toFixed(2) + '\u2013' + hi.toFixed(2) + ' mm apart'
           : 'Passes ' + st.toFixed(2) + ' mm apart') +
       (S.path ? ' (asked ' + baseGap().toFixed(1) + ')' : '') +
-      ' under a ' + BW().toFixed(1) + ' mm bead \u2014 ' + (BW()-hi).toFixed(2) + ' mm of overlap at the widest.' +
-      (S.baseGap > gapCap() ? '<br><span class="warn">Held to half a bead: wider and the middle ' +
-        'comes out wider than a bead can close.</span>' : '') +
+      ' under a ' + BW().toFixed(1) + ' mm bead \u2014 ' +
+      (BW()-hi >= 0 ? (BW()-hi).toFixed(2) + ' mm of overlap at the tightest.'
+                    : (hi-BW()).toFixed(2) + ' mm of open floor between them at the widest.') +
+      (hi > gapCap()
+        ? '<br><span class="warn">Wider than a bead: the passes do not touch, so the floor has ' +
+          'gaps down it and will not hold water. Say so on purpose or bring it under ' +
+          BW().toFixed(1) + ' mm.</span>'
+        : hi > gapCap()*0.5
+          ? '<br>Wider than half a bead, which is as far as the old inset floor could go. The ' +
+            'tween has no sliver in the middle to close, so this is fine \u2014 the passes still ' +
+            'overlap by ' + (BW()-hi).toFixed(2) + ' mm.'
+          : '') +
+      (baseGap()*S.layer > laneCap() + 1e-9
+        ? '<br><span class="warn">A lane ' + (baseGap()*S.layer).toFixed(1) + ' mm\u00b2 wide is ' +
+          'more than a ' + BW().toFixed(1) + ' mm bead can hold (' + laneCap().toFixed(1) +
+          ' mm\u00b2), so the clay is held at what the bead takes and the rest of the lane is ' +
+          'left open rather than piled into a ridge.</span>'
+        : '') +
       (tw
         ? '<br>The floor is a tween, not a stack of insets. The middle is a slot exactly one ' +
           BW().toFixed(1) + ' mm bead across \u2014 the shape\u2019s own ridge, offset half a bead ' +
