@@ -24,11 +24,13 @@
 const G = window.Geom, FBXR = window.FBX;
 
 /* ── the Ginger G1 ──────────────────────────────────────────────────
-   A Klipper machine with a paste extruder. Every number here is the
-   one the other plates write, so a file off this one prints beside a
-   file off CL1 with nothing to reconcile: E is a volume in cubic
-   millimetres rather than a length of filament, which is what the two
-   rotation distances below make true. */
+   A Klipper machine with a pellet extruder: three heated barrel zones
+   and a 190C nozzle onto a 75C bed, which is what the start block
+   below sets. Every number here is the one the other plates write, so
+   a file off this one prints beside a file off CL1 with nothing to
+   reconcile: E is a volume in cubic millimetres rather than a length
+   of filament, which is what the two rotation distances below make
+   true. */
 const GC = {
   bedTemp:75, zoneTemp:190,
   speed:11.0, travelSpeed:11.0, zSpeed:33.3,
@@ -91,8 +93,8 @@ const baseH = () => Math.max(1, Math.round(S.baseLayers))*S.layer;
      floor has gaps down it: fine for a planter bottom that wants to
      drain or a piece that wants the look, not fine for watertight.
    - a pass carries the lane it covers, so a wider spacing means more
-     clay through the same nozzle. Past the point where a bead of its
-     own width can hold that lane, the clay is held back to what the
+     material through the same nozzle. Past the point where a bead of
+     its own width can hold that lane, the melt is held back to what the
      bead can take rather than piled into a ridge, and the floor
      comes out open instead of over-extruded. */
 const gapCap = () => BW();              // where two passes stop touching
@@ -424,7 +426,7 @@ void main(){
   /* the pigment if one is chosen, otherwise the print as it comes off
      the machine: paper, with the light doing all the work */
   vec3 body = uMat.a > 0.5 ? uMat.rgb : mix(uPaper, uInk, 0.11);
-  /* the drawing is the same clay, read a shade apart so you can see
+  /* the drawing is the same material, read a shade apart so you can see
      which way it was told to go */
   if(vRole > 1.5) body = mix(body, uInk, 0.30);        // deboss, sunk
   else if(vRole > 0.5) body = mix(body, uPaper, 0.30); // emboss, proud
@@ -517,7 +519,7 @@ function uploadMeshes(){
 }
 
 /* ── the bead ────────────────────────────────────────────────────
-   The path drawn as the clay it actually is: a ribbon the width of
+   The path drawn as the bead it actually is: a ribbon the width of
    the bead, crowned across its width so two beads a spacing apart
    intersect each other the way they will on the plate instead of
    fighting for the same plane. Three vertices across is enough -
@@ -670,7 +672,7 @@ function draw(){
   gl.clearColor(c.paper[0], c.paper[1], c.paper[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  /* the clay as it will be laid: the bead mesh instead of the sketch */
+  /* the bead as it will be laid: the bead mesh instead of the sketch */
   if(S.show === 'bead' && beadCount){
     gl.useProgram(progTri);
     setCam(progTri, uT, c);
@@ -987,7 +989,7 @@ function makeRelief(){
   const cap = Math.max(0, S.relief);
   /* How fast the wall may walk out from under itself. A step of
      one layer height across one layer is 45 degrees, which is about
-     what clay this fat will carry; the default is therefore the
+     a bead this fat will carry; the default is therefore the
      layer, and anything less than that only blurs the drawing. */
   const rate = S.reliefStep > 0 ? S.reliefStep : S.layer;
   const soften = S.soften > 0 ? S.soften : BW()*0.5;
@@ -1209,7 +1211,7 @@ function buildPath(onDone, onStep){
      is 164 mm long and a tie that is 140 mm long are cut into the
      same number of passes, so the passes are a little closer
      together at one end than the other. That is the slack the shape
-     needs to come out even, and the clay follows it - a point
+     needs to come out even, and the extrusion follows it - a point
      carries the lane it is actually in, not a nominal one.
 
      The first turn sits half a lane off the middle, so its two sides
@@ -1342,7 +1344,7 @@ function buildPath(onDone, onStep){
       pts.push([O[j][0], O[j][1]]);
       /* it starts where the last turn landed on it, with nothing
          between them, and opens to half a lane clear by the time it
-         comes round - so that is the clay it carries, on top of the
+         comes round - so that is the material it carries, on top of the
          half bead it owns out to the skin */
       areas.push(Math.min((half + ln[j]*0.5*t)*S.layer, laneCap()));
     }
@@ -1473,7 +1475,7 @@ function buildPath(onDone, onStep){
        reach the skin the whole way round, and a turn that ramps onto
        it only arrives there at one point. Only the ramp that feeds
        it has a loop beside it that is not ramping too, so only that
-       ramp is closing on its neighbour - and it carries less clay as
+       ramp is closing on its neighbour - and it carries less material as
        it closes, in proportion to the lane it still has.
 
        The innermost end is left to the gap fill, which is where a
@@ -1510,7 +1512,7 @@ function buildPath(onDone, onStep){
             const m = Math.max(2, Math.min(n-1, Math.round(n*Math.min(0.5, ramp/len))));
             /* the ramp into the outermost loop is the one case where
                the neighbour is standing still: its lane narrows as it
-               closes, so its clay does too */
+               closes, so its extrusion does too */
             const closing = (r === L-2);
             const pts = [Aa[0]], areas = [aLane];
             for(let i=1;i<=n;i++){
@@ -1558,12 +1560,12 @@ function buildPath(onDone, onStep){
        Concentric loops never quite cover a shape: there is always a
        sliver left where the offsets ran out. A slicer either lays an
        extra bead into it or, when it is narrow, simply pushes more
-       clay through the bead already running alongside and lets it
+       material through the bead already running alongside and lets it
        spread - and that second way is the one that leaves no extra
        path to overlap anything.
 
        So: measure what the beads actually missed, and hand every
-       square millimetre of it to the nearest bead as extra clay.
+       square millimetre of it to the nearest bead as extra material.
        Nothing is added to the path; some of it just comes out
        fatter. A bead will only take so much, so anything that will
        not fit is counted and said in the header rather than
@@ -1753,7 +1755,7 @@ function buildPath(onDone, onStep){
          point and the next, which is a corner no bead this fat can
          turn - and what comes out is a row of spikes rather than the
          mark. So the step is carried over about half a bead of travel,
-         which is what the clay would do to it anyway. */
+         which is what the melt would do to it anyway. */
       if(blendPts > 0){
         const sm = new Float64Array(N);
         for(let pass=0; pass<2; pass++){
@@ -1768,7 +1770,7 @@ function buildPath(onDone, onStep){
         }
         shift.set(sm);
       }
-      /* A relief that arrives all at once is an overhang, and clay
+      /* A relief that arrives all at once is an overhang, and a bead
          does not do overhangs: the step from the layer below is held
          to what a bead this wide can carry out over itself. */
       if(prevShift) for(let i=0;i<N;i++){
@@ -2005,7 +2007,7 @@ function gcode(){
          'skin the whole way round. The whole bottom is a single line - no second path is added anywhere.');
   L.push('; the sliver any set of passes leaves against a curved skin (' + tp.leftoverMM2.toFixed(0) +
          'mm^2 here) is not given a path of its own: it is handed to the bead running beside it ' +
-         'as extra clay, which comes out fatter and spreads into it' +
+         'as extra material, which comes out fatter and spreads into it' +
          (tp.unfitMM2 > 1 ? '. ' + tp.unfitMM2.toFixed(0) + 'mm^2 would not fit under the ' +
           (beadArea()*1.6).toFixed(1) + 'mm^2 ceiling on a bead and is left unfilled' : '') + '.');
   if(tp.nonplanar)
@@ -2083,7 +2085,7 @@ function gcode(){
   }
   L.push('; travels: ' + travels);
   L.push('M106 S0 ; fan off');
-  /* The park. A column of clay this wide will not let go of the nozzle
+  /* The park. A column this wide will not let go of the nozzle
      if the pressure is yanked out at the top, so the raise is walked
      up a millimetre at a time with the retraction dribbled off across
      the whole of it. */
@@ -2612,7 +2614,8 @@ function syncPanel(){
                   S.relief.toFixed(1) + ' mm.';
     t += '<br>Either way the wall moves at most ' +
          (S.reliefStep > 0 ? S.reliefStep : S.layer).toFixed(1) +
-         ' mm a layer — a layer height is 45°, which is about all clay will carry — ' +
+         ' mm a layer — a layer height across a layer is 45°, which is as far as a bead ' +
+         'will reach out over the one under it unsupported — ' +
          'and the edge is eased over ' +
          (S.soften > 0 ? S.soften : BW()*0.5).toFixed(1) + ' mm.';
     setH('h-relief', t);
@@ -2648,7 +2651,7 @@ function syncPanel(){
       (baseGap()*S.layer > laneCap() + 1e-9
         ? '<br><span class="warn">A lane ' + (baseGap()*S.layer).toFixed(1) + ' mm\u00b2 wide is ' +
           'more than a ' + BW().toFixed(1) + ' mm bead can hold (' + laneCap().toFixed(1) +
-          ' mm\u00b2), so the clay is held at what the bead takes and the rest of the lane is ' +
+          ' mm\u00b2), so the extrusion is held at what the bead takes and the rest of the lane is ' +
           'left open rather than piled into a ridge.</span>'
         : '') +
       (tw
@@ -2660,7 +2663,7 @@ function syncPanel(){
           '<br>The ties are not all the same length, so they are cut into the same NUMBER of ' +
           'lanes rather than lanes of the same size (' + S.path.lanes + ' of them, middle line ' +
           Math.round(S.path.axisMM) + ' mm). That is the slack that lets a shape which is not an ' +
-          'offset of itself come out even, and the clay follows it: a pass carries the lane it is ' +
+          'offset of itself come out even, and the extrusion follows it: a pass carries the lane it is ' +
           'actually in.' +
           '<br>The climb starts at the tip of the middle line, so the one-lane step every spiral ' +
           'has lands on the cap rather than halfway down the slot.' +
