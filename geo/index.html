@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Where Am I — Noah Taylor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root {
+    --bg: #000; --panel: rgba(10,10,10,0.86); --field: #111;
+    --text: #f5f5f7; --dim: #6e6e73; --soft: #a1a1a6; --line: #2a2a2a;
+    --good: #30d158; --warn: #ffd60a; --bad: #ff453a; --accent: #0a84ff;
+    --font: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --nav-h: 56px;
+    /* How much of the Street View iframe's top edge to hide. The embed draws an
+       address card and a "View on Google Maps" link up there, which names the
+       place outright -- i.e. it prints the answer above the picture. The iframe
+       is grown by this much and pulled up by the same amount so that strip is
+       clipped away. Measured against the live embed, not guessed. */
+    --sv-crop: 96px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; font: 13px/1.5 var(--font); background: var(--bg); color: var(--text);
+    overflow: hidden; -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- site nav (same as noahtaylor.co) ---------- */
+  .site-nav {
+    position: fixed; top: 0; left: 0; right: 0; height: var(--nav-h); z-index: 60;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 48px;
+    background: rgba(0,0,0,0.82); border-bottom: 1px solid var(--line);
+    backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+  }
+  .site-nav a { color: var(--text); text-decoration: none; transition: color .15s; }
+  .site-nav a:hover { color: var(--dim); }
+  .nav-logo { font-size: 14px; font-weight: 500; letter-spacing: .03em; }
+  .nav-links { display: flex; gap: 32px; list-style: none; margin: 0; padding: 0; font-size: 13px; letter-spacing: .02em; }
+  @media (max-width: 760px) {
+    .site-nav { padding: 0 16px; }
+    .nav-links { gap: 16px; font-size: 12px; }
+    .nav-links li.drop { display: none; }
+  }
+
+  /* ---------- street view stage ---------- */
+  #stage { position: fixed; inset: var(--nav-h) 0 0 0; background: #0a0a0a; overflow: hidden; }
+  #svWrap { position: absolute; inset: 0; overflow: hidden; }
+  #sv {
+    position: absolute; left: 0; top: calc(var(--sv-crop) * -1);
+    width: 100%; height: calc(100% + var(--sv-crop)); border: 0; display: block;
+  }
+  /* Covers the embed's bottom strip ("Terms", "Report a problem"), which links
+     out of the game mid-round. The Google watermark sits above this and stays
+     visible, which is the attribution the imagery requires. */
+  #svFoot {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 22px;
+    background: var(--bg); pointer-events: none;
+  }
+
+  /* ---------- HUD ---------- */
+  #hud {
+    position: absolute; top: 16px; left: 16px; z-index: 20;
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch;
+  }
+  .chip {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 13px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    display: flex; flex-direction: column; gap: 1px; min-width: 62px;
+  }
+  .chip .k { font-size: 9px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); }
+  .chip .v { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .chip.timer .v.low { color: var(--bad); }
+  /* Coverage is sampled from road data, not hand-checked one by one, so a rare
+     spot comes back with no panorama. Rather than pretend that never happens,
+     this swaps in another place -- no score, no round lost. The dud is marked
+     as seen so it cannot come round again. */
+  button.chip { text-align: left; cursor: pointer; font: inherit; color: var(--text); }
+  button.chip .v { font-size: 12px; color: var(--soft); }
+  button.chip:hover .v { color: var(--text); }
+
+  /* ---------- guess map ---------- */
+  #mapPane {
+    position: absolute; right: 16px; bottom: 16px; z-index: 30;
+    width: 340px; height: 260px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    overflow: hidden; display: flex; flex-direction: column;
+    transition: width .22s ease, height .22s ease;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  }
+  #mapPane.big { width: min(62vw, 760px); height: min(72vh, 580px); }
+  /* Hover-to-expand, the way GeoGuessr's own map behaves. Guarded by
+     (hover: hover) so a touch device never gets a map that opens when the
+     finger is only scrolling past it -- there the Expand button does the job. */
+  @media (hover: hover) and (min-width: 761px) {
+    #mapPane:hover { width: min(62vw, 760px); height: min(72vh, 580px); }
+  }
+  #mapPane .maphead {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 10px 7px 12px; border-bottom: 1px solid var(--line); flex: none;
+  }
+  #mapPane .maphead span { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); }
+  #guessMap { flex: 1; min-height: 0; background: #111; cursor: crosshair; }
+  #guessMap.placed { cursor: pointer; }
+
+  button {
+    font: inherit; color: var(--text); background: var(--field);
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 15px;
+    cursor: pointer; transition: background .15s, border-color .15s, opacity .15s;
+    letter-spacing: .02em;
+  }
+  button:hover:not(:disabled) { background: #1b1b1b; border-color: #3a3a3a; }
+  button:disabled { opacity: .38; cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .primary { background: var(--text); color: #000; border-color: var(--text); font-weight: 500; }
+  .primary:hover:not(:disabled) { background: #fff; border-color: #fff; }
+  .icon { padding: 5px 9px; font-size: 11px; }
+
+  #guessBar { padding: 9px 10px; border-top: 1px solid var(--line); flex: none; }
+  #guessBtn { width: 100%; }
+
+  /* ---------- overlays ---------- */
+  .veil {
+    position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.82); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+    padding: calc(var(--nav-h) + 16px) 16px 16px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+    padding: 30px 32px; width: 100%; max-width: 520px; max-height: 100%; overflow-y: auto;
+  }
+  .card.wide { max-width: 860px; }
+  h1 { font-size: 30px; font-weight: 500; letter-spacing: -.02em; margin: 0 0 8px; text-wrap: balance; }
+  h2 { font-size: 19px; font-weight: 500; letter-spacing: -.01em; margin: 0 0 6px; }
+  .lede { color: var(--soft); margin: 0 0 22px; max-width: 46ch; }
+  .lede b { color: var(--text); font-weight: 500; }
+  .fieldset { border: 0; padding: 0; margin: 0 0 20px; }
+  .fieldset legend { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); padding: 0 0 9px; }
+  .seg { display: flex; gap: 7px; flex-wrap: wrap; }
+  .seg button[aria-pressed="true"] { background: var(--text); color: #000; border-color: var(--text); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .foot { font-size: 11px; color: var(--dim); margin-top: 20px; line-height: 1.55; }
+  .foot a { color: var(--soft); }
+
+  /* result */
+  #resultMap { height: min(46vh, 380px); border-radius: 12px; overflow: hidden; background: #111; margin: 0 0 18px; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 20px; }
+  .stat { flex: 1 1 120px; background: var(--field); border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; }
+  .stat .k { font-size: 9px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); }
+  .stat .v { font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .bar { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 9px; }
+  .bar i { display: block; height: 100%; background: var(--good); border-radius: 2px; transition: width .5s ease; }
+
+  /* final scorecard */
+  table { width: 100%; border-collapse: collapse; margin: 0 0 20px; }
+  th, td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { font-size: 9px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); font-weight: 400; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .total { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+  .total .big { font-size: 42px; font-weight: 500; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .total .of { color: var(--dim); }
+
+  .leaflet-container { background: #111; font-family: var(--font); }
+  /* Recolor the raster tiles to sit in a black UI: invert flips the light map
+     to dark, hue-rotate puts the (now inverted) blues and greens back where the
+     eye expects them, and the last two stops take the glare off. Scoped to the
+     tile pane so pins and the guess line stay true. */
+  .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.85);
+  }
+  .leaflet-control-attribution { background: rgba(0,0,0,.6) !important; color: var(--dim) !important; font-size: 9px !important; }
+  .leaflet-control-attribution a { color: var(--soft) !important; }
+
+  @media (max-width: 760px) {
+    /* 180px here left only ~95px of actual map once the header and the Guess
+       button took their share -- not enough to aim a pin at a continent. */
+    #mapPane { right: 10px; bottom: 10px; left: 10px; width: auto; height: 250px; }
+    #mapPane.big { width: auto; height: calc(100% - 20px); }
+    #hud { top: 10px; left: 10px; }
+    .card { padding: 24px 20px; border-radius: 15px; }
+    h1 { font-size: 24px; }
+    .total .big { font-size: 34px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+
+<nav class="site-nav">
+  <a href="/index.html" class="nav-logo">Noah Taylor</a>
+  <ul class="nav-links">
+    <li><a href="/work.html">Work</a></li>
+    <li class="drop"><a href="/shop.html">Shop</a></li>
+    <li><a href="/index.html">Concepts</a></li>
+    <li class="drop"><a href="/resume.html">Resume</a></li>
+  </ul>
+</nav>
+
+<div id="stage">
+  <div id="svWrap">
+    <iframe id="sv" title="Street view of an unknown place"
+            allow="accelerometer; gyroscope" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    <div id="svFoot"></div>
+  </div>
+
+  <div id="hud" hidden>
+    <div class="chip"><span class="k">Round</span><span class="v" id="hudRound">1/5</span></div>
+    <div class="chip"><span class="k">Score</span><span class="v" id="hudScore">0</span></div>
+    <div class="chip timer" id="hudTimerChip" hidden><span class="k">Time</span><span class="v" id="hudTimer">2:00</span></div>
+    <button class="chip skip" id="skipBtn" type="button">
+      <span class="k">No imagery?</span><span class="v">Swap place</span>
+    </button>
+  </div>
+
+  <div id="mapPane" hidden>
+    <div class="maphead">
+      <span id="guessHint">Click the map to place a pin</span>
+      <button class="icon" id="sizeBtn" type="button" aria-label="Enlarge map">Expand</button>
+    </div>
+    <div id="guessMap"></div>
+    <div id="guessBar">
+      <button class="primary" id="guessBtn" type="button" disabled>Guess</button>
+    </div>
+  </div>
+</div>
+
+<!-- start -->
+<div class="veil" id="startVeil">
+  <div class="card">
+    <h1>Where Am I</h1>
+    <p class="lede"><span id="roundWord">Five</span> panoramas, somewhere on Earth. Look around, read the road signs,
+      the plates, the plants, the side of the road people drive on — then drop a pin.
+      The closer you land, the more of the <b id="maxPts">25,000</b> points you keep.</p>
+    <fieldset class="fieldset">
+      <legend>Round timer</legend>
+      <div class="seg" id="timerSeg">
+        <button type="button" data-s="0" aria-pressed="true">No limit</button>
+        <button type="button" data-s="180" aria-pressed="false">3 min</button>
+        <button type="button" data-s="90" aria-pressed="false">90 sec</button>
+        <button type="button" data-s="30" aria-pressed="false">30 sec</button>
+      </div>
+    </fieldset>
+    <fieldset class="fieldset">
+      <legend>Rounds</legend>
+      <div class="seg" id="roundSeg">
+        <button type="button" data-r="3" aria-pressed="false">3</button>
+        <button type="button" data-r="5" aria-pressed="true">5</button>
+        <button type="button" data-r="10" aria-pressed="false">10</button>
+      </div>
+    </fieldset>
+    <div class="row">
+      <button class="primary" id="playBtn" type="button">Play</button>
+      <span id="bestLine" class="foot" style="margin:0"></span>
+    </div>
+    <p class="foot" id="poolLine" style="margin-top:14px"></p>
+    <p class="foot">Imagery: Google Street View, embedded without an API key, so this
+      costs nothing to run and nothing to host. Guess map and the locations themselves:
+      OpenStreetMap. Places are sampled from road geometry, so you land on a road
+      rather than inside a shop — if one ever comes up blank, hit Swap place.</p>
+  </div>
+</div>
+
+<!-- round result -->
+<div class="veil" id="resultVeil" hidden>
+  <div class="card wide">
+    <h2 id="resultTitle">Round 1</h2>
+    <p class="lede" id="resultWhere" style="margin-bottom:16px"></p>
+    <div id="resultMap"></div>
+    <div class="stats">
+      <div class="stat"><div class="k">Distance</div><div class="v" id="statDist">—</div></div>
+      <div class="stat">
+        <div class="k">Round score</div><div class="v" id="statScore">—</div>
+        <div class="bar"><i id="statBar" style="width:0"></i></div>
+      </div>
+      <div class="stat"><div class="k">Total</div><div class="v" id="statTotal">—</div></div>
+    </div>
+    <button class="primary" id="nextBtn" type="button">Next round</button>
+  </div>
+</div>
+
+<!-- final -->
+<div class="veil" id="finalVeil" hidden>
+  <div class="card">
+    <h2>Final score</h2>
+    <div class="total"><span class="big" id="finalTotal">0</span><span class="of" id="finalOf">of 25,000</span></div>
+    <p class="lede" id="finalGrade" style="margin-bottom:20px"></p>
+    <table>
+      <thead><tr><th>Round</th><th>Place</th><th class="num">Distance</th><th class="num">Points</th></tr></thead>
+      <tbody id="finalRows"></tbody>
+    </table>
+    <div class="row">
+      <button class="primary" id="againBtn" type="button">Play again</button>
+      <button id="homeBtn" type="button">Back to site</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="locations.js?v=1b23f621"></script>
+<script>
+(function () {
+  "use strict";
+
+  var MAX_PER_ROUND = 5000;
+  /* GeoGuessr's own curve: 5000 * e^(-10 * d / mapSize), where mapSize for the
+     whole world is the diagonal of the map in km. Keeping the real constant
+     means scores here are comparable to scores there. */
+  var WORLD_SIZE_KM = 14916.862;
+
+  /* OpenStreetMap's own tile server: no key, no account, no quota form. CARTO's
+     dark basemap was the first choice and had to go -- it now returns tiles
+     stamped "API KEY REQUIRED", which load successfully (so a naive check that
+     the image decoded says everything is fine) but render as a watermark.
+     These are plain OSM tiles, recolored to the site's black by a CSS filter on
+     the tile layer rather than by a themed tile service, so nothing here can
+     start demanding a key later. Attribution stays visible, as the tile usage
+     policy requires. */
+  var TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  var TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* "No repeat places": every place served is remembered in this browser, and
+     the deck is drawn only from places not yet seen. When fewer than a full
+     game remains the pool starts over, and the start screen says so rather
+     than silently repeating. Keyed by rounded coordinates, so editing a
+     location's name or heading does not resurrect it. */
+  var SEEN_KEY = "whereami.seen.v1";
+  function locId(l) { return l.lat.toFixed(5) + "," + l.lng.toFixed(5); }
+  function loadSeen() {
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "[]"); }
+    catch (e) { return []; }
+  }
+  function saveSeen(list) {
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(list)); } catch (e) { /* blocked storage */ }
+  }
+  function markSeen(loc) {
+    var l = loadSeen(), id = locId(loc);
+    if (l.indexOf(id) === -1) { l.push(id); saveSeen(l); }
+  }
+  function unseenPool() {
+    var seen = loadSeen();
+    return window.LOCATIONS.filter(function (l) { return seen.indexOf(locId(l)) === -1; });
+  }
+
+  var state = {
+    deck: [], round: 0, total: 0, results: [],
+    guess: null, locked: false, timerSecs: 0, rounds: 5, tick: null, left: 0
+  };
+  function ROUNDS() { return state.rounds; }
+  function maxTotal() { return state.rounds * MAX_PER_ROUND; }
+
+  var guessMap, guessMarker, resultMap, resultLayer;
+
+  /* ---------- geo ---------- */
+  function haversine(a, b) {
+    var R = 6371.0088, toRad = Math.PI / 180;
+    var dLat = (b.lat - a.lat) * toRad, dLng = (b.lng - a.lng) * toRad;
+    var la1 = a.lat * toRad, la2 = b.lat * toRad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function scoreFor(km) {
+    return Math.round(MAX_PER_ROUND * Math.exp(-10 * km / WORLD_SIZE_KM));
+  }
+  function fmtKm(km) {
+    if (km < 1) return Math.round(km * 1000) + " m";
+    if (km < 10) return km.toFixed(1) + " km";
+    return Math.round(km).toLocaleString() + " km";
+  }
+  function fmtTime(s) {
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  /* ---------- street view ---------- */
+  function svUrl(loc, heading) {
+    /* Legacy keyless embed. `layer=c` + `cbll` asks for the panorama nearest
+       those coordinates; `cbp` is cbp-version, heading, tilt, zoom, pitch.
+       The heading is rolled fresh each time rather than stored with the
+       location, so a place that does come back after the pool resets opens
+       facing somewhere else and does not read as the same screenshot. */
+    return "https://maps.google.com/maps?q=&layer=c&cbll=" + loc.lat + "," + loc.lng +
+           "&cbp=11," + Math.round(heading) + ",0,0,0&output=svembed";
+  }
+  function rollHeading() { return Math.floor(Math.random() * 360); }
+
+  function shuffled(arr) {
+    var a = arr.slice(), i, j, t;
+    for (i = a.length - 1; i > 0; i--) {
+      j = Math.floor(Math.random() * (i + 1));
+      t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+
+  /* ---------- maps ---------- */
+  function pin(color) {
+    return L.divIcon({
+      className: "",
+      html: '<div style="width:16px;height:16px;border-radius:50%;background:' + color +
+            ';border:2px solid #000;box-shadow:0 0 0 1.5px ' + color + ',0 2px 6px rgba(0,0,0,.6)"></div>',
+      iconSize: [16, 16], iconAnchor: [8, 8]
+    });
+  }
+
+  function initGuessMap() {
+    guessMap = L.map("guessMap", {
+      worldCopyJump: true, zoomControl: true, attributionControl: true
+    }).setView([25, 0], 1);
+    L.tileLayer(TILES, { attribution: TILE_ATTR, maxZoom: 19, noWrap: false }).addTo(guessMap);
+    guessMap.on("click", function (e) {
+      if (state.locked) return;
+      state.guess = { lat: e.latlng.lat, lng: e.latlng.lng };
+      if (guessMarker) { guessMarker.setLatLng(e.latlng); }
+      else { guessMarker = L.marker(e.latlng, { icon: pin("#0a84ff"), keyboard: false }).addTo(guessMap); }
+      $("guessBtn").disabled = false;
+      $("guessHint").textContent = "Guess, or move the pin";
+      $("guessMap").classList.add("placed");
+    });
+  }
+
+  function initResultMap() {
+    resultMap = L.map("resultMap", { zoomControl: true, worldCopyJump: true }).setView([20, 0], 1);
+    L.tileLayer(TILES, { attribution: TILE_ATTR, maxZoom: 19 }).addTo(resultMap);
+  }
+
+  /* ---------- flow ---------- */
+  function startGame() {
+    var pool = unseenPool();
+    state.recycled = false;
+    if (pool.length < ROUNDS()) {          // everything seen -- start the pool over
+      saveSeen([]);
+      pool = window.LOCATIONS.slice();
+      state.recycled = true;
+    }
+    /* One round per locale. The pool holds several spots per city, so a plain
+       shuffle can deal three Berlins in a five-round game -- technically random,
+       but it reads as the game repeating itself. Take distinct names first and
+       only reuse a locale if the remaining pool cannot fill the deck. */
+    var shuffledPool = shuffled(pool), usedName = {}, deck = [], spare = [], j;
+    for (j = 0; j < shuffledPool.length && deck.length < ROUNDS(); j++) {
+      if (usedName[shuffledPool[j].name]) { spare.push(shuffledPool[j]); continue; }
+      usedName[shuffledPool[j].name] = true;
+      deck.push(shuffledPool[j]);
+    }
+    for (j = 0; j < spare.length && deck.length < ROUNDS(); j++) deck.push(spare[j]);
+    state.deck = deck;
+    state.round = 0; state.total = 0; state.results = [];
+    $("startVeil").hidden = true;
+    $("finalVeil").hidden = true;
+    $("skipBtn").querySelector(".v").textContent = "Swap place";
+    $("hud").hidden = false;
+    $("mapPane").hidden = false;
+    if (!guessMap) initGuessMap();
+    nextRound();
+  }
+
+  function nextRound() {
+    state.round++;
+    state.guess = null;
+    state.locked = false;
+
+    var loc = state.deck[state.round - 1];
+    markSeen(loc);                       // consumed whether or not it is guessed
+    $("sv").src = svUrl(loc, rollHeading());
+
+    if (guessMarker) { guessMap.removeLayer(guessMarker); guessMarker = null; }
+    guessMap.setView([25, 0], 1);
+    $("guessBtn").disabled = true;
+    $("guessHint").textContent = "Click the map to place a pin";
+    $("guessMap").classList.remove("placed");
+    $("skipBtn").querySelector(".v").textContent = "Swap place";
+    $("hudRound").textContent = state.round + "/" + ROUNDS();
+    $("hudScore").textContent = state.total.toLocaleString();
+    setPaneBig(false);
+
+    startTimer();
+    requestAnimationFrame(function () { guessMap.invalidateSize({ animate: false }); });
+  }
+
+  function skipPlace() {
+    if (state.locked) return;
+    var inDeck = {}, usedName = {}, i;
+    for (i = 0; i < state.deck.length; i++) {
+      inDeck[locId(state.deck[i])] = true;
+      if (i !== state.round - 1) usedName[state.deck[i].name] = true;
+    }
+    var fresh = unseenPool().filter(function (l) { return !inDeck[locId(l)]; });
+    var pool = fresh.filter(function (l) { return !usedName[l.name]; });
+    if (!pool.length) pool = fresh;          // rather no swap than no swap at all
+    if (!pool.length) {                 // nothing fresh left to swap to
+      $("skipBtn").querySelector(".v").textContent = "None left";
+      return;
+    }
+    var next = pool[Math.floor(Math.random() * pool.length)];
+    state.deck[state.round - 1] = next;
+    markSeen(next);
+    state.guess = null;
+    if (guessMarker) { guessMap.removeLayer(guessMarker); guessMarker = null; }
+    $("guessBtn").disabled = true;
+    $("guessHint").textContent = "Click the map to place a pin";
+    $("guessMap").classList.remove("placed");
+    $("sv").src = svUrl(next, rollHeading());
+    startTimer();                        // a fresh place gets a fresh clock
+  }
+
+  function startTimer() {
+    stopTimer();
+    if (!state.timerSecs) { $("hudTimerChip").hidden = true; return; }
+    state.left = state.timerSecs;
+    $("hudTimerChip").hidden = false;
+    paintTimer();
+    state.tick = setInterval(function () {
+      state.left--;
+      paintTimer();
+      if (state.left <= 0) { stopTimer(); submitGuess(true); }
+    }, 1000);
+  }
+  function paintTimer() {
+    var el = $("hudTimer");
+    el.textContent = fmtTime(Math.max(0, state.left));
+    el.classList.toggle("low", state.left <= 10);
+  }
+  function stopTimer() { if (state.tick) { clearInterval(state.tick); state.tick = null; } }
+
+  function submitGuess(timedOut) {
+    if (state.locked) return;
+    var loc = state.deck[state.round - 1];
+    var guess = state.guess;
+    if (!guess && !timedOut) return;
+    state.locked = true;
+    stopTimer();
+
+    var km = guess ? haversine(guess, loc) : null;
+    var pts = guess ? scoreFor(km) : 0;
+    state.total += pts;
+    state.results.push({ loc: loc, guess: guess, km: km, pts: pts });
+
+    showResult(loc, guess, km, pts, timedOut && !guess);
+  }
+
+  function showResult(loc, guess, km, pts, ranOut) {
+    $("resultVeil").hidden = false;
+    if (!resultMap) initResultMap();
+
+    if (resultLayer) { resultMap.removeLayer(resultLayer); }
+    resultLayer = L.layerGroup().addTo(resultMap);
+
+    L.marker([loc.lat, loc.lng], { icon: pin("#30d158") })
+      .bindTooltip(loc.name, { permanent: false }).addTo(resultLayer);
+
+    if (guess) {
+      L.marker([guess.lat, guess.lng], { icon: pin("#0a84ff") }).addTo(resultLayer);
+      L.polyline([[guess.lat, guess.lng], [loc.lat, loc.lng]],
+        { color: "#f5f5f7", weight: 1.5, dashArray: "4 5", opacity: .85 }).addTo(resultLayer);
+    }
+
+    $("resultTitle").textContent = "Round " + state.round + " of " + ROUNDS();
+    $("resultWhere").innerHTML = ranOut
+      ? "Time ran out with no pin on the map. It was <b>" + loc.name + "</b>."
+      : "It was <b>" + loc.name + "</b>.";
+    $("statDist").textContent = guess ? fmtKm(km) : "—";
+    $("statScore").textContent = pts.toLocaleString();
+    $("statTotal").textContent = state.total.toLocaleString();
+    $("nextBtn").textContent = state.round >= ROUNDS() ? "See final score" : "Next round";
+
+    /* The map is measured only after the veil has actually been laid out --
+       Leaflet caches the container size, and a fitBounds computed against a
+       stale size silently lands on the wrong zoom. Two frames, then size, then
+       fit. maxZoom matters as much as the fit: a guess landing 80m away would
+       otherwise zoom to street level, where the two pins and the line between
+       them are the only thing on screen and you cannot see WHERE you were. */
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        resultMap.invalidateSize({ animate: false });
+        if (guess) {
+          resultMap.fitBounds(
+            L.latLngBounds([[guess.lat, guess.lng], [loc.lat, loc.lng]]),
+            { padding: [46, 46], maxZoom: 9, animate: false });
+        } else {
+          resultMap.setView([loc.lat, loc.lng], 5, { animate: false });
+        }
+        $("statBar").style.width = Math.round(pts / MAX_PER_ROUND * 100) + "%";
+        $("statBar").style.background =
+          pts > 3500 ? "var(--good)" : pts > 1500 ? "var(--warn)" : "var(--bad)";
+      });
+    });
+
+    $("nextBtn").focus();
+  }
+
+  function advance() {
+    $("resultVeil").hidden = true;
+    if (state.round >= ROUNDS()) showFinal();
+    else nextRound();
+  }
+
+  function showFinal() {
+    stopTimer();
+    $("sv").src = "about:blank";
+    $("hud").hidden = true;
+    $("mapPane").hidden = true;
+    $("finalVeil").hidden = false;
+    $("finalTotal").textContent = state.total.toLocaleString();
+    $("finalOf").textContent = "of " + maxTotal().toLocaleString();
+
+    var rows = state.results.map(function (r, i) {
+      return "<tr><td>" + (i + 1) + "</td><td>" + r.loc.name + "</td>" +
+             '<td class="num">' + (r.guess ? fmtKm(r.km) : "no guess") + "</td>" +
+             '<td class="num">' + r.pts.toLocaleString() + "</td></tr>";
+    }).join("");
+    $("finalRows").innerHTML = rows;
+
+    var pct = state.total / maxTotal();
+    var grade = pct > .9 ? "That is professional-grade map reading."
+              : pct > .72 ? "Strong. You are reading the signs, not just the skyline."
+              : pct > .5 ? "Solid — right continent most of the time."
+              : pct > .28 ? "Some good instincts, some wild swings."
+              : "The world is large and you have seen some of it.";
+    $("finalGrade").textContent = grade;
+
+    try {
+      var best = parseInt(localStorage.getItem("whereami.best." + state.rounds) || "0", 10);
+      if (state.total > best) { localStorage.setItem("whereami.best." + state.rounds, String(state.total)); }
+    } catch (e) { /* private window, blocked storage -- scores just don't persist */ }
+    paintBest();
+  }
+
+  function paintMax() {
+    $("maxPts").textContent = maxTotal().toLocaleString();
+    $("roundWord").textContent = { 3: "Three", 5: "Five", 10: "Ten" }[state.rounds] || state.rounds;
+  }
+
+  function paintPool() {
+    var total = window.LOCATIONS.length, left = unseenPool().length;
+    var el = $("poolLine");
+    if (state.recycled) {
+      el.textContent = "You had seen all " + total + " places — the pool has started over.";
+    } else if (left === total) {
+      el.textContent = total + " places, none seen yet.";
+    } else {
+      el.textContent = (total - left) + " of " + total + " places seen · " +
+                       left + " still new to you";
+    }
+  }
+
+  function paintBest() {
+    var best = 0;
+    try { best = parseInt(localStorage.getItem("whereami.best." + state.rounds) || "0", 10) || 0; } catch (e) { best = 0; }
+    $("bestLine").textContent = best ? "Best at " + state.rounds + " rounds: " + best.toLocaleString() : "";
+  }
+
+  function setPaneBig(big) {
+    var pane = $("mapPane");
+    pane.classList.toggle("big", big);
+    $("sizeBtn").textContent = big ? "Shrink" : "Expand";
+    $("sizeBtn").setAttribute("aria-label", big ? "Shrink map" : "Enlarge map");
+    setTimeout(function () { if (guessMap) guessMap.invalidateSize(); }, 240);
+  }
+
+  /* ---------- wiring ---------- */
+  function segment(id, apply) {
+    var box = $(id);
+    box.addEventListener("click", function (e) {
+      var b = e.target.closest("button");
+      if (!b) return;
+      Array.prototype.forEach.call(box.querySelectorAll("button"), function (x) {
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+      apply(b);
+    });
+  }
+  segment("timerSeg", function (b) { state.timerSecs = parseInt(b.dataset.s, 10); });
+  segment("roundSeg", function (b) { state.rounds = parseInt(b.dataset.r, 10); paintMax(); paintBest(); });
+
+  $("playBtn").addEventListener("click", startGame);
+  $("againBtn").addEventListener("click", startGame);
+  $("homeBtn").addEventListener("click", function () { location.href = "/index.html"; });
+  $("guessBtn").addEventListener("click", function () { submitGuess(false); });
+  $("nextBtn").addEventListener("click", advance);
+  $("sizeBtn").addEventListener("click", function () { setPaneBig(!$("mapPane").classList.contains("big")); });
+  $("skipBtn").addEventListener("click", skipPlace);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !$("resultVeil").hidden) { e.preventDefault(); advance(); }
+    else if (e.key === "Enter" && !$("startVeil").hidden) { e.preventDefault(); startGame(); }
+    else if (e.key === " " && $("resultVeil").hidden && !$("mapPane").hidden && state.guess && !state.locked) {
+      e.preventDefault(); submitGuess(false);
+    } else if (e.key.toLowerCase() === "m" && $("resultVeil").hidden && !$("mapPane").hidden) {
+      setPaneBig(!$("mapPane").classList.contains("big"));
+    }
+  });
+
+  $("mapPane").addEventListener("transitionend", function (e) {
+    if (e.propertyName === "width" || e.propertyName === "height") {
+      if (guessMap) guessMap.invalidateSize();
+    }
+  });
+
+  window.addEventListener("resize", function () {
+    if (guessMap) guessMap.invalidateSize();
+    if (resultMap && !$("resultVeil").hidden) resultMap.invalidateSize();
+  });
+
+  paintMax();
+  paintBest();
+  paintPool();
+})();
+</script>
+</body>
+</html>
