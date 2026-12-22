@@ -1391,7 +1391,7 @@ function buildPath(onDone, onStep){
        turn does and the spiral stays continuous. */
     const drainAmp = S.drain > 0 ? S.drain : 0;
     const drainK = Math.max(0, n - 3);
-    const drainCyc = Math.max(4, Math.round(G.loopLen(O0)/Math.max(BW()*18, 1)));
+    const drainCyc = Math.max(2, Math.round(G.loopLen(O0)/Math.max(BW()*36, 1)));
 
     const pts = [], areas = [];
     for(let k=0;k<n;k++) for(let i=0;i<K;i++){
