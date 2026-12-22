@@ -90,7 +90,10 @@ const S = {
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
   wobble:true,                   // the drainage weave, on or off
-  drain:5.2,                     // mm the drain pass weaves either way; 0 = no drainage
+  holeGap:3,                     // mm of CLEAR floor through every hole - the pockets
+                                 // round the edge and the two ends of the centre slot.
+                                 // What the weave and the slot have to do to open that
+                                 // much is worked out from the bead and the lane.
   drainWiden:3,                  // mm the weave opens out by as it goes inward
   minGap:1,                      // mm - the closest any two passes may come
   baseCorner:2,                  // mm - how tight a corner the floor may turn
@@ -1349,12 +1352,16 @@ function buildPath(onDone, onStep){
        it follow its shape, and a step in the slot would be a step
        in all of them. */
     const waist = Math.min(half, S.layer*0.5);
+    /* the tips stand a bead plus the hole gap off the axis, so the
+       two beads there are holeGap of clear floor apart and the ends
+       of the slot drain; the waist is unchanged and still closes */
+    const tipOff = (BW() + Math.max(0, S.holeGap))*0.5;
     const off = new Float64Array(K);
     for(let i=0;i<K;i++){
       const s = len > 1e-9 ? arc[i]/len : 0.5;   // where along the middle line
       const t = Math.min(1, Math.abs(s - 0.5)*2); // 0 at the waist, 1 at the tips
       const u = t <= 1/3 ? 0 : t >= 2/3 ? 1 : (t - 1/3)*3;
-      off[i] = waist + (half - waist)*(u*u*(3 - 2*u));
+      off[i] = waist + (tipOff - waist)*(u*u*(3 - 2*u));
     }
 
     let maxD = 0, minD = Infinity;
@@ -1392,7 +1399,7 @@ function buildPath(onDone, onStep){
 
        Whole cycles only, so the weave closes on itself where the
        turn does and the spiral stays continuous. */
-    const drainAmp = (S.wobble && S.drain > 0) ? S.drain : 0;
+    const drainOn = S.wobble && S.holeGap > 0;
     /* six passes in from the edge, so the outermost five and the
        lap that follows them are never touched: the edge of the
        floor stays exactly the edge the outline drew. */
@@ -1427,7 +1434,7 @@ function buildPath(onDone, onStep){
       const vCap = dst[i] > 1e-6 ? 1 - S.minGap*1.25/dst[i] : 1;
       const v = Math.min((k + i/K)/n, vCap);
       let qx = sx[i] + (O[i][0]-sx[i])*v, qy = sy[i] + (O[i][1]-sy[i])*v;
-      if(drainAmp > 0 && k > drainK - drainIn && k < drainK + drainOut){
+      if(drainOn && k > drainK - drainIn && k < drainK + drainOut){
         /* Spread over six passes going inwards rather than landing
            on one. The pocket is the gap between the drain pass and
            the pass outside it, which does not weave, and that stays
@@ -1442,7 +1449,12 @@ function buildPath(onDone, onStep){
            slot, which is a 2.5mm feature and cannot take a 6mm
            wave. */
         const j = drainK - k;                       // + inward, - outward
-        const grow = j >= 0 ? drainAmp + S.drainWiden*(j/Math.max(1, drainIn-1)) : drainAmp;
+        /* how far this pass has to lean to leave holeGap of clear
+           floor against the one outside it, on this tie, with this
+           tie's lane - so every pocket opens the same amount
+           whatever the lane does */
+        const need = Math.max(0, S.holeGap + BW() - ln[i]);
+        const grow = j >= 0 ? need + S.drainWiden*(j/Math.max(1, drainIn-1)) : need;
         const fade = j >= 0 ? 1 - j/drainIn : 1 + j/drainOut;
         const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*grow*Math.max(0, fade);
         qx += tx[i]*wob; qy += ty[i]*wob;
@@ -2726,8 +2738,8 @@ function buildPanel(){
          v => { S.baseCorner = Math.max(0, Math.min(20, v)); }, 0.05);
   segRow(s4, 'Wobble', [['On', true], ['Off', false]],
          () => !!S.wobble, v => { S.wobble = v; });
-  numRow(s4, 'Drain', 'mm', () => S.drain,
-         v => { S.drain = Math.max(0, Math.min(20, v)); }, 0.05);
+  numRow(s4, 'Hole gap', 'mm', () => S.holeGap,
+         v => { S.holeGap = Math.max(0, Math.min(40, v)); }, 0.05);
   s4.appendChild(el('p','hint','')).id = 'h-floor';
 
   const s5 = sect('Slice');
