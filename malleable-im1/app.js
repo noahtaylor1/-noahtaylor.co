@@ -37,14 +37,21 @@ const GC = {
   accelPrint:500, accelTravel:1000, scv:3,
   pa:0.30, paSmooth:0.50,
   rotExtruder:456, rotMixer:8000,
-  /* What the auger will push through a 5mm nozzle and keep a clean
-     bead: the number the operator runs the machine at, not a guess.
-     It is the ceiling that sets the feed, not `speed` above - the
-     feed is whichever of the two binds first, so at a 6mm bead and a
-     2.5mm layer (13.66mm^2) this holds the move to 4.4mm/s and
-     `speed` never comes into it. Thin the bead or the layer and the
-     machine is allowed to go faster on its own. */
-  maxVol:60,
+  /* A CEILING, not a target: the feed is whichever of this and
+     `speed` binds first, and at the beads we lay it is `speed` that
+     binds. 200 is what the files that printed were written against.
+
+     It was briefly set to 60 on my reading of "the operator runs 60"
+     - which turned out to be 60 PERCENT on the machine's flow knob,
+     not 60mm^3/s. The printer's own screen reads "60%  42.5mm^3/s",
+     and 42.5 is what this plate's floor lane comes to at 11mm/s with
+     that 60% applied. A percentage is not a rate; the ceiling never
+     had anything to do with it.
+
+     Beware the same confusion in a slicer field: the shelf file
+     carries "maxvol 200.0mm^3/s" beside "FLOW TARGET 270.0mm^3/s
+     (width/mult ignored)", and the flow target is what came out. */
+  maxVol:200,
   fan:0,
   zhop:1.50, retractF:9000,
   retract:30, unretract:40,
