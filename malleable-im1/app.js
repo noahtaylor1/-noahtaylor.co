@@ -1333,9 +1333,29 @@ function buildPath(onDone, onStep){
        size: the passes run a little closer together where the shape
        is narrower, which is the slack that lets a tween between two
        curves that are not offsets of each other come out even. */
+    /* ── the waist ────────────────────────────────────────────
+       The slot is a bead wide at its tips and pinched to a layer
+       through its middle third, so the two beads that make it come
+       together there instead of standing a bead apart. A floor is
+       at its floppiest in the middle, furthest from the wall on
+       every side, and that is where the extra material goes.
+
+       Eased in over the sixth either side of the middle third, so
+       it is an hourglass rather than a step: the passes that orbit
+       it follow its shape, and a step in the slot would be a step
+       in all of them. */
+    const waist = Math.min(half, S.layer*0.5);
+    const off = new Float64Array(K);
+    for(let i=0;i<K;i++){
+      const s = len > 1e-9 ? arc[i]/len : 0.5;   // where along the middle line
+      const t = Math.min(1, Math.abs(s - 0.5)*2); // 0 at the waist, 1 at the tips
+      const u = t <= 1/3 ? 0 : t >= 2/3 ? 1 : (t - 1/3)*3;
+      off[i] = waist + (half - waist)*(u*u*(3 - 2*u));
+    }
+
     let maxD = 0, minD = Infinity;
     for(let i=0;i<K;i++){
-      const d = dst[i] - half;
+      const d = dst[i] - off[i];
       if(d > maxD) maxD = d;
       if(d < minD) minD = d;
     }
@@ -1344,14 +1364,14 @@ function buildPath(onDone, onStep){
     const n = Math.max(1, Math.ceil(maxD/gap - 1e-9));
     stepUsed = maxD/n;
 
-    /* the slot: every tie walked back from the skin to half a bead
-       off the axis */
+    /* the slot: every tie walked back from the skin to its own
+       offset off the axis */
     const sx = new Float64Array(K), sy = new Float64Array(K), ln = new Float64Array(K);
     for(let i=0;i<K;i++){
       const d = dst[i] || 1e-9;
       const ux = (O[i][0]-inx[i])/d, uy = (O[i][1]-iny[i])/d;
-      sx[i] = inx[i] + ux*half; sy[i] = iny[i] + uy*half;
-      ln[i] = Math.max(0, dst[i] - half)/n;      // this tie's lane
+      sx[i] = inx[i] + ux*off[i]; sy[i] = iny[i] + uy*off[i];
+      ln[i] = Math.max(0, dst[i] - off[i])/n;    // this tie's lane
     }
 
     const pts = [], areas = [];
@@ -1365,7 +1385,7 @@ function buildPath(onDone, onStep){
       let w = ln[i];
       if(k === 0){
         const t = i/K;
-        w = (half + ln[i]*0.5)*(1-t) + ln[i]*t;
+        w = (off[i] + ln[i]*0.5)*(1-t) + ln[i]*t;
       } else if(k === n-1){
         w = ln[i]*(1 - (i/K)*0.5);
       }
