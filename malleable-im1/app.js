@@ -89,6 +89,7 @@ const S = {
   /* the operator's setup: a 5mm nozzle laying a 7mm bead at a 2.5mm
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
+  drain:4.2,                     // mm the drain pass weaves either way; 0 = no drainage
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
   relief:12, reliefStep:0,       // mm - how far a solid may move the wall, and how fast (0 = a layer)
@@ -1367,17 +1368,40 @@ function buildPath(onDone, onStep){
     /* the slot: every tie walked back from the skin to its own
        offset off the axis */
     const sx = new Float64Array(K), sy = new Float64Array(K), ln = new Float64Array(K);
+    const tx = new Float64Array(K), ty = new Float64Array(K);   // the tie, as a direction
     for(let i=0;i<K;i++){
       const d = dst[i] || 1e-9;
       const ux = (O[i][0]-inx[i])/d, uy = (O[i][1]-iny[i])/d;
+      tx[i] = ux; ty[i] = uy;
       sx[i] = inx[i] + ux*off[i]; sy[i] = iny[i] + uy*off[i];
       ln[i] = Math.max(0, dst[i] - off[i])/n;    // this tie's lane
     }
 
+    /* ── the drain ───────────────────────────────────────────────
+       One pass, three in from the edge, weaving in and out along
+       its own tie as it goes round. Where it leans out it pulls
+       away from the pass outside it and the two stop touching -
+       that gap is a hole through a one-layer floor, which is
+       drainage; where it leans in it does the same on the other
+       side, half a wavelength along. So one sine gives a row of
+       pockets all the way round the perimeter, alternating sides,
+       and the floor loses none of its passes to get them.
+
+       Whole cycles only, so the weave closes on itself where the
+       turn does and the spiral stays continuous. */
+    const drainAmp = S.drain > 0 ? S.drain : 0;
+    const drainK = Math.max(0, n - 3);
+    const drainCyc = Math.max(4, Math.round(G.loopLen(O0)/Math.max(BW()*18, 1)));
+
     const pts = [], areas = [];
     for(let k=0;k<n;k++) for(let i=0;i<K;i++){
       const v = (k + i/K)/n;
-      pts.push([sx[i] + (O[i][0]-sx[i])*v, sy[i] + (O[i][1]-sy[i])*v]);
+      let qx = sx[i] + (O[i][0]-sx[i])*v, qy = sy[i] + (O[i][1]-sy[i])*v;
+      if(drainAmp > 0 && k === drainK){
+        const wob = Math.sin(2*Math.PI*drainCyc*(i/K))*drainAmp;
+        qx += tx[i]*wob; qy += ty[i]*wob;
+      }
+      pts.push([qx, qy]);
       /* the innermost pass is alone over the whole half-bead between
          it and the axis, so it carries that as well as its own lane;
          the last turn closes onto the outermost loop over its own
@@ -2638,6 +2662,8 @@ function buildPanel(){
          v => { S.baseGap = Math.max(0.5, Math.min(120, v)); }, 0.05);
   numRow(s4, 'Corner', 'mm', () => S.baseCorner,
          v => { S.baseCorner = Math.max(0, Math.min(20, v)); }, 0.05);
+  numRow(s4, 'Drain', 'mm', () => S.drain,
+         v => { S.drain = Math.max(0, Math.min(20, v)); }, 0.05);
   s4.appendChild(el('p','hint','')).id = 'h-floor';
 
   const s5 = sect('Slice');
