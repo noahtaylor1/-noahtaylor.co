@@ -89,7 +89,7 @@ const S = {
   /* the operator's setup: a 5mm nozzle laying a 7mm bead at a 2.5mm
      layer, passes 7mm apart, 11mm/s, 42.5mm^3/s */
   bead:5, spread:7, layer:2.5, baseLayers:1, baseGap:0,  // 0 = a bead apart
-  drain:4.2,                     // mm the drain pass weaves either way; 0 = no drainage
+  drain:5.2,                     // mm the drain pass weaves either way; 0 = no drainage
   drainWiden:3,                  // mm the weave opens out by as it goes inward
   baseCorner:2,                  // mm - how tight a corner the floor may turn
   minPitch:2,                    // mm - the closest two rings may get (0 = half a layer)
