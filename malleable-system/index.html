@@ -1,0 +1,2884 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="/tint.js"></script>
+<script src="vendor/fflate.min.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Malleable System — Storage</title>
+<style>
+/* Same plate-and-chrome identity as the rest of Malleable: achromatic,
+   Helvetica, an options bar over [ruled viewport | inspector], a status
+   strip beneath. One thing is new, and it sits above everything: the
+   ask. System has no catalogue to browse. You say what you want and
+   the page cuts it. */
+:root{
+  --paper:#ffffff;
+  --ink:#000000;
+  --chrome:#ffffff;
+  --chrome-2:#f4f4f4;
+  --chrome-3:#e9e9e9;
+  --rule:rgba(0,0,0,.16);
+  --rule-soft:rgba(0,0,0,.08);
+  --t1:rgba(0,0,0,.92);
+  --t2:rgba(0,0,0,.56);
+  --t3:rgba(0,0,0,.34);
+  --font:'Helvetica Neue',Helvetica,Arial,sans-serif;
+  --ease:cubic-bezier(.22,.61,.36,1);
+  --nav-h:56px;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;padding-top:var(--nav-h);background:var(--chrome);color:var(--t1);
+  font:13px/1.5 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+
+.site-nav{position:fixed;top:0;left:0;right:0;height:var(--nav-h);z-index:30;
+  display:flex;align-items:center;justify-content:space-between;padding:0 48px;
+  background:var(--chrome);border-bottom:1px solid var(--rule);font-family:var(--font)}
+.site-nav a{color:var(--t1);text-decoration:none;transition:color .15s var(--ease)}
+.site-nav a:hover{color:var(--t3)}
+.nav-logo{font-size:14px;font-weight:500;letter-spacing:.03em}
+.nav-links{display:flex;gap:32px;list-style:none;margin:0;padding:0;font-size:13px;letter-spacing:.02em}
+@media (max-width:900px) and (min-width:701px){.site-nav{padding:0 24px}.nav-links{gap:22px}}
+@media (max-width:700px){.site-nav{padding:0 20px}.nav-links li:not(.keep){display:none}}
+
+#app{display:grid;grid-template-columns:1fr 302px;grid-template-rows:52px 34px 1fr 24px;height:100%}
+
+/* ── the ask ──────────────────────────────────────────────────────
+   A rule with a cursor on it. No placeholder art, no magnifying
+   glass: the field is the whole product, so it gets the width. */
+#ask{grid-column:1/3;grid-row:1;border-bottom:1px solid var(--rule);background:var(--chrome);
+  display:flex;align-items:center;gap:12px;padding:0 12px;min-width:0}
+#ask .mark{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--t3);
+  flex:none;padding-right:12px;border-right:1px solid var(--rule);line-height:1}
+#qwrap{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;
+  border-bottom:1px solid var(--rule);transition:border-color .16s var(--ease)}
+#qwrap:focus-within{border-bottom-color:var(--ink)}
+#q{flex:1 1 auto;min-width:0;background:none;border:0;padding:5px 0;font-size:15px;
+  letter-spacing:.01em}
+#q:focus{outline:none}
+#q::placeholder{color:var(--t3)}
+#go{flex:none;padding:4px 10px;background:var(--ink);color:var(--paper);border:1px solid var(--ink);
+  border-radius:2px;cursor:pointer;font-size:11px;font-weight:500;letter-spacing:.12em;
+  text-transform:uppercase;transition:opacity .14s var(--ease)}
+#go:hover{opacity:.78}
+#chips{flex:none;display:flex;gap:5px;overflow:hidden}
+.chip{padding:3px 8px;background:none;border:1px solid var(--rule);border-radius:999px;cursor:pointer;
+  font-size:11px;color:var(--t2);white-space:nowrap;
+  transition:background .14s var(--ease),color .14s var(--ease),border-color .14s var(--ease)}
+.chip:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+#opts{grid-column:1/3;grid-row:2;background:var(--chrome);border-bottom:1px solid var(--rule);
+  display:flex;align-items:center;padding:0 10px 0 12px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#opts::-webkit-scrollbar{display:none}
+#opts .tname{font-weight:500;letter-spacing:.18em;text-transform:uppercase;font-size:10px;
+  white-space:nowrap;flex:none;padding-right:12px;margin-right:12px;border-right:1px solid var(--rule)}
+#opts .ogrp{display:flex;align-items:center;gap:7px;flex:0 0 auto;min-width:0;padding-right:12px;margin-right:12px;
+  border-right:1px solid var(--rule-soft);animation:fadein .18s var(--ease)}
+#opts .ogrp:last-child{border-right:0}
+@keyframes fadein{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
+#opts label{font-size:10px;color:var(--t3);white-space:nowrap;text-transform:uppercase;letter-spacing:.18em}
+#opts output{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+#stage{grid-column:1;grid-row:3;display:grid;grid-template-columns:18px 1fr;grid-template-rows:18px 1fr;
+  background:var(--chrome);min-width:0;min-height:0}
+#corner{background:var(--chrome-2);border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+#rulerH{border-bottom:1px solid var(--rule);background:var(--chrome-2);display:block;width:100%;height:100%}
+#rulerV{border-right:1px solid var(--rule);background:var(--chrome-2);display:block;width:100%;height:100%}
+#view{position:relative;overflow:hidden;touch-action:none;background:var(--render-paper,var(--paper));
+  min-width:0;min-height:0}
+#gl,#ov{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ov{pointer-events:none}
+#gl.off{display:none}
+#hint{position:absolute;left:12px;bottom:9px;font-size:11.5px;color:var(--render-t3,var(--t3));pointer-events:none;
+  user-select:none;max-width:74%}
+
+#panel{grid-column:2;grid-row:3/5;background:var(--chrome);border-left:1px solid var(--rule);
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.sect{border-bottom:1px solid var(--rule);padding:9px 11px}
+.sect h2{margin:0 0 9px;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--t3);font-weight:400}
+.row{display:flex;align-items:center;gap:7px;margin-bottom:5px;min-width:0}
+.row:last-child{margin-bottom:0}
+.row label{flex:1 1 auto;font-size:12px;color:var(--t2);min-width:0}
+.num{flex:0 0 62px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums;
+  background:none;border:0;border-bottom:1px solid var(--rule-soft);padding:3px 0;
+  -moz-appearance:textfield;cursor:ew-resize;transition:border-color .14s var(--ease)}
+.num::-webkit-outer-spin-button,.num::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.num:focus{outline:none;border-bottom-color:var(--ink);cursor:text}
+.unit{flex:0 0 20px;font-size:11px;color:var(--t3)}
+.slrow{margin:1px 0 9px}
+.slrow:last-child{margin-bottom:0}
+input[type=range]{-webkit-appearance:none;appearance:none;background:none;width:100%;height:14px;
+  margin:0;display:block;accent-color:var(--ink);cursor:ew-resize}
+input[type=range]::-webkit-slider-runnable-track{height:1px;background:var(--rule)}
+input[type=range]::-moz-range-track{height:1px;background:var(--rule)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:9px;height:9px;border-radius:50%;
+  background:var(--ink);border:0;margin-top:-4px;transition:transform .12s var(--ease)}
+input[type=range]::-moz-range-thumb{width:9px;height:9px;border:0;border-radius:50%;background:var(--ink)}
+input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.3)}
+input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
+.seg{display:flex;flex:1;border:1px solid var(--rule);border-radius:2px;overflow:hidden;min-width:0}
+.seg button{flex:1;min-width:0;padding:4px 2px;background:none;border:0;border-right:1px solid var(--rule);
+  cursor:pointer;font-size:11px;font-weight:500;letter-spacing:.02em;color:var(--t2);white-space:nowrap;
+  transition:background .14s var(--ease),color .14s var(--ease)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.seg button:hover:not([aria-pressed="true"]){background:var(--chrome-3);color:var(--t1)}
+.btn{padding:5px 7px;background:none;border:1px solid var(--rule);border-radius:2px;cursor:pointer;
+  font-size:12px;font-weight:500;letter-spacing:.02em;flex:1;min-width:0;white-space:nowrap;
+  transition:background .14s var(--ease),color .14s var(--ease),border-color .14s var(--ease)}
+.btn:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn:focus-visible,.seg button:focus-visible{outline:1.5px solid var(--ink);outline-offset:1px}
+.btn[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.grid2{display:flex;gap:4px}
+.gridw{display:flex;flex-wrap:wrap;gap:4px}
+.gridw .btn{flex:1 1 30%}
+.hint{font-size:11.5px;line-height:1.6;color:var(--t3);margin:7px 0 0}
+
+/* A schedule is a table of hairlines. Figures are tabular, names are
+   not, and nothing is centred. */
+table.sched{width:100%;border-collapse:collapse;font-size:11px;margin:0}
+table.sched th{text-align:left;font-weight:400;color:var(--t3);text-transform:uppercase;
+  letter-spacing:.1em;font-size:9px;padding:0 4px 3px 0;border-bottom:1px solid var(--rule);white-space:nowrap}
+table.sched td{padding:2.5px 4px 2.5px 0;border-bottom:1px solid var(--rule-soft);
+  vertical-align:top;line-height:1.35}
+table.sched td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-right:0}
+table.sched th.n{text-align:right;padding-right:0}
+table.sched tr:last-child td{border-bottom:0}
+table.sched td.q{color:var(--t3)}
+.bay{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.bay .ix{flex:0 0 14px;font-size:10px;color:var(--t3);font-variant-numeric:tabular-nums}
+.bay select{flex:1 1 auto;min-width:0;background:none;border:1px solid var(--rule);border-radius:2px;
+  padding:3px 4px;font-size:11.5px;cursor:pointer}
+.bay select:focus{outline:none;border-color:var(--ink)}
+.bay .bw{flex:0 0 46px;text-align:right;font-size:11px;color:var(--t3);font-variant-numeric:tabular-nums}
+.warn{font-size:11px;line-height:1.55;color:var(--t1);margin:0 0 5px;padding-left:12px;position:relative}
+.warn:last-child{margin-bottom:0}
+.warn::before{content:'!';position:absolute;left:0;top:0;color:var(--t3);font-weight:500}
+.warn.ok::before{content:'·'}
+
+#status{grid-column:1;grid-row:4;border-top:1px solid var(--rule);background:var(--chrome);
+  display:flex;align-items:center;gap:15px;padding:0 12px;font-size:11px;color:var(--t2);
+  letter-spacing:.02em;overflow:hidden;white-space:nowrap}
+#status b{font-weight:500;color:var(--t1)}
+#status span{font-variant-numeric:tabular-nums}
+#st-msg{color:var(--t1);transition:opacity .3s var(--ease);margin-left:auto}
+#drawer{display:none}
+
+@media (max-width:880px){
+  #app{grid-template-columns:1fr;grid-template-rows:auto 34px 1fr auto 24px}
+  #ask{grid-column:1;grid-row:1;flex-wrap:wrap;padding:7px 11px;gap:7px}
+  #ask .mark{display:none}
+  #qwrap{flex:1 1 100%}
+  #chips{flex:1 1 100%;overflow-x:auto;scrollbar-width:none}
+  #chips::-webkit-scrollbar{display:none}
+  #opts{grid-column:1;grid-row:2;padding:0 11px}
+  #stage{grid-column:1;grid-row:3;min-height:0;grid-template-columns:1fr;grid-template-rows:1fr}
+  #corner,#rulerH,#rulerV{display:none}
+  #view{grid-column:1;grid-row:1}
+  #panel{position:static;grid-column:1;grid-row:4;width:auto;
+    border-left:0;border-top:1px solid var(--rule);max-height:44vh}
+  #status{grid-column:1;grid-row:5;gap:11px;padding:0 11px;font-size:10px}
+  #status .wide{display:none}
+  #opts .tname{display:none}
+  #opts .ogrp{gap:5px;padding-right:0;margin-right:0;border-right:0}
+  #opts label{font-size:9px;letter-spacing:.1em}
+  #opts output{font-size:11.5px}
+  #hint{left:10px;bottom:7px;max-width:94%;font-size:11px;line-height:1.45}
+  .sect{padding:7px 12px 9px}
+  .row label{font-size:12.5px}
+  input[type=range]{height:18px}
+  input[type=range]::-webkit-slider-thumb{width:11px;height:11px;margin-top:-5px}
+}
+@media (max-width:420px){
+  #q{font-size:14px}
+  #opts label{font-size:8.5px;letter-spacing:.06em}
+  #status{gap:9px;font-size:9.5px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<nav class="site-nav">
+  <a href="/index.html" class="nav-logo">Noah Taylor</a>
+  <ul class="nav-links">
+    <li class="keep"><a href="/work.html">Work</a></li>
+    <li><a href="/shop.html">Shop</a></li>
+    <li><a href="/index.html">Concepts</a></li>
+    <li><a href="/malleable-cl1/">CL1</a></li>
+    <li><a href="/malleable-ct1/">CT1</a></li>
+    <li><a href="/malleable-pl1/">PL1</a></li>
+    <li><a href="/malleable-s1/">S1</a></li>
+    <li><a href="/malleable-im1/">IM1</a></li>
+  </ul>
+</nav>
+
+<div id="app">
+  <form id="ask" autocomplete="off">
+    <span class="mark">System · Storage</span>
+    <span id="qwrap">
+      <input id="q" type="text" placeholder="credenza with a hidden litterbox" aria-label="What do you want built?">
+      <button id="go" type="submit">Cut it</button>
+    </span>
+    <span id="chips"></span>
+  </form>
+
+  <div id="opts"></div>
+
+  <div id="stage">
+    <div id="corner"></div>
+    <svg id="rulerH" aria-hidden="true"></svg>
+    <svg id="rulerV" aria-hidden="true"></svg>
+    <div id="view">
+      <canvas id="gl"></canvas>
+      <svg id="ov"></svg>
+      <div id="hint"></div>
+    </div>
+  </div>
+
+  <aside id="panel" aria-label="Inspector"></aside>
+
+  <div id="status">
+    <span><b id="st-size">—</b></span>
+    <span class="wide">BAYS <b id="st-bays">—</b></span>
+    <span>PARTS <b id="st-parts">—</b></span>
+    <span class="wide">SHEETS <b id="st-sheets">—</b></span>
+    <span class="wide">RUN <b id="st-run">—</b></span>
+    <span id="st-msg"></span>
+  </div>
+</div>
+
+<script>
+"use strict";
+(() => {
+/* ══════════════════════════════════════════════════════════════════
+   MALLEABLE SYSTEM — STORAGE
+   ------------------------------------------------------------------
+   Every other Malleable product is printed. This one is cut, and that
+   changes what the page has to know. A printer forgives: the machine
+   owns the whole object and nothing has to meet anything. A sheet of
+   plywood on a router forgives nothing. The panel is 18 mm whether or
+   not that suits the drawing, the hinge wants a 35 mm cup 22.5 mm in
+   from the edge of the door and will not take 20, the shelf sags at
+   some span and the span is not a matter of taste.
+
+   So System is not a shape generator with a cut list bolted on. It is
+   the cut list, and the shape is what falls out of it. You ask for a
+   thing in words. The page works out which cabinet that is, divides
+   it into bays, fills the bays, and from there it is all arithmetic
+   on a known system: the 32 mm system, which is the one thing in
+   furniture that every shop and every hardware catalogue already
+   agrees on. Holes on a 32 mm pitch, 37 mm in from the front edge,
+   5 mm wide, 13 mm deep. Everything hangs off that grid - shelves,
+   hinge plates, drawer runners - because the catalogue is drilled for
+   it. Work on the grid and a shop in another city can buy the
+   hardware before the file arrives.
+
+   What comes out the far end is not a render. It is a cut list, a
+   nest on 2440 x 1220 sheets, a DXF per sheet with the bores on their
+   own layers, G-code with the onion skin left in, a hardware schedule
+   with part numbers and quantities, and a traveller telling the shop
+   what order to do it in. Generation goes the whole way down, or it
+   has not generated anything.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ══════════════════════════════════════════════════════════════════
+   0 · THE SHOP
+   The numbers below are not preferences. Each one is either a stock
+   dimension, a hardware maker's published figure, or a limit the
+   material sets. Where a figure could reasonably be another figure,
+   it is a control in the inspector instead of a constant here.
+   ══════════════════════════════════════════════════════════════════ */
+const IN = 25.4;
+const SHEET_L = 2440, SHEET_W = 1220;   // the 4x8 sheet, grain down the length
+const KERF     = 10.0;                  // between parts: one 10 mm cutter, no sharing
+const EDGEGAP  = 12.0;                  // parts stay this far off the sheet edge
+const T        = 18.0;                  // carcass stock: 18 mm metric ply
+const BACK_T   = 6.0;                   // back: 6 mm ply
+const BACK_GW  = 6.5;                   // its groove, cut by a 6 mm bit in two passes
+const BACK_GD  = 9.0;
+const BACK_IN  = 12.0;                  // groove set in from the rear face: a scribe lip
+const DRW_T    = 15.0;                  // drawer sides: 15 mm
+const DRW_BT   = 6.0;                   // drawer bottoms: 6 mm in a groove
+const DRW_GUP  = 12.5;                  // Blum wants the bottom 12.5 mm up the side
+const FACE_T   = 18.0;                  // doors and fronts off the same sheet
+const SYS      = 32.0;                  // the system pitch
+const SYS_FR   = 37.0;                  // first hole line, from the front edge
+const PIN_D    = 5.0, PIN_Z = 13.0;     // shelf pin: 5 mm, 13 deep
+const DOWEL_D  = 8.0, DOWEL_Z = 14.0;   // carcass dowel: 8 x 30, half in each part
+const CUP_D    = 35.0, CUP_Z = 13.0;    // hinge cup
+const CUP_EDGE = 22.5;                  // cup centre in from the door edge
+const CUP_SCR  = 45.0;                  // its two press-in points, 45 apart
+const CUP_OFF  = 9.5;                   // and 9.5 off the cup centreline
+const REV_OUT  = 1.5;                   // reveal at the outside of a face
+const REV_MID  = 3.0;                   // and between two faces
+const SPAN_MAX = 800.0;                 // 18 mm ply shelf, books, sag under L/300
+const PLINTH_H = 100.0, PLINTH_SET = 75.0;
+const LP_CLEAR = 340.0;                 // a 12 inch sleeve stands in 340
+const LP_PITCH = 320.0;                 // and leans unless divided about every 320
+const CAT_W    = 200.0, CAT_H = 250.0, CAT_R = 50.0, CAT_SILL = 60.0;
+const PAN_CLR  = 6.0;                   // slack round a litter pan
+const HANG_UP  = 1100.0;                // rail above the bay floor, short hang
+const FILE_LTR = 318.0, FILE_LGL = 387.0;
+
+/* Cutter and machine. A 10 mm three-flute compression spiral is the
+   default sheet-goods tool: it pulls the top veneer down and pushes
+   the bottom one up, so both faces come off clean in one pass. The
+   feed below is the conservative end of the published range for ply
+   at 18,000 rpm, which is where a shop with a 4x8 table and a vacuum
+   actually runs. */
+const BIT_D    = 10.0;                  // profile and pocket cutter
+const BIT_RPM  = 18000;
+const FEED     = 4500;                  // mm/min in the cut
+const PLUNGE   = 1500;                  // mm/min down
+const PASS_Z   = 7.0;                   // depth of cut per pass
+const ONION    = 0.4;                   // skin left under the part
+const SAFE_Z   = 12.0;                  // rapid height over the sheet
+const DRILL_F  = 1200;                  // mm/min for the 5 and 8 mm bores
+const TOOLCHG  = 90;                    // seconds, by hand
+
+/* ── the catalogue ────────────────────────────────────────────────
+   Real part numbers, because the point of the 32 mm grid is that the
+   shop can order before the file lands. Prices are a 2026 one-off
+   trade guess in USD and are there to size a job, not to quote one. */
+const HW = {
+  hinge:   { pn:'Blum 71B3550',   name:'CLIP top BLUMOTION 110\u00b0 hinge, press-in', each:6.40 },
+  plate:   { pn:'Blum 175H7100',  name:'Hinge plate, 0 mm, screw-on',                  each:1.70 },
+  slideU:  { pn:'Blum 563H',      name:'TANDEM plus BLUMOTION undermount, full ext.',  each:34.00, unit:'pair' },
+  lockL:   { pn:'Blum T51.1700.L',name:'TANDEM locking device, left',                  each:2.10 },
+  lockR:   { pn:'Blum T51.1700.R',name:'TANDEM locking device, right',                 each:2.10 },
+  slideB:  { pn:'Accuride 3832',  name:'Ball-bearing side mount, full ext., 45 kg',    each:16.50, unit:'pair' },
+  pin:     { pn:'H\u00e4fele 282.04.711', name:'Shelf support, 5 mm, nickel',          each:0.22 },
+  dowel:   { pn:'8 x 30 fluted',  name:'Beech dowel, 8 x 30 mm',                       each:0.06 },
+  conf:    { pn:'6.3 x 50',       name:'Confirmat screw, 6.3 x 50 mm',                 each:0.11 },
+  screw16: { pn:'4 x 16',         name:'Pan head screw, 4 x 16 mm',                    each:0.04 },
+  screw30: { pn:'4 x 30',         name:'Pan head screw, 4 x 30 mm',                    each:0.05 },
+  leg:     { pn:'H\u00e4fele 637.10.200', name:'Adjustable leg, 100 mm, 150 kg',       each:2.40 },
+  legclip: { pn:'H\u00e4fele 637.65.100', name:'Plinth clip, pair',                    each:1.30 },
+  pull:    { pn:'-',              name:'Pull, bar',                                    each:9.00 },
+  rail:    { pn:'H\u00e4fele 802.41.901', name:'Oval wardrobe rail, 30 x 15 mm',       each:0.016, unit:'mm' },
+  railend: { pn:'H\u00e4fele 802.42.900', name:'Oval rail end support',                each:2.10 },
+  cleat:   { pn:'-',              name:'French cleat, 18 mm ply, 45\u00b0',            each:0.00 },
+  grommet: { pn:'H\u00e4fele 429.60.901', name:'Cable grommet, 60 mm',                 each:1.80 },
+  catgrom: { pn:'-',              name:'Cat entry liner, 3 mm felt, self-adhesive',    each:4.00 },
+  pan:     { pn:'-',              name:'Litter pan, high-side, 480 x 380 x 240',       each:28.00 },
+  filerail:{ pn:'H\u00e4fele 263.15.700', name:'Hanging file rail, cut to length, pair',each:7.50 },
+  band:    { pn:'-',              name:'Edgeband, 1 mm ABS, pre-glued',                each:0.90, unit:'m' },
+  sheet:   { pn:'-',              name:'Plywood, 18 mm, 2440 x 1220',                  each:95.00, unit:'sheet' },
+  sheet6:  { pn:'-',              name:'Plywood, 6 mm, 2440 x 1220',                   each:42.00, unit:'sheet' },
+  sheet15: { pn:'-',              name:'Plywood, 15 mm, 2440 x 1220',                  each:84.00, unit:'sheet' }
+};
+
+/* Blum publishes these runner lengths; Accuride works in inches. The
+   solver takes the longest that fits the carcass depth. */
+const SLIDE_U = [270, 300, 350, 400, 450, 500, 550, 600];
+const SLIDE_B = [254, 304, 355, 406, 457, 508, 559, 609];
+
+const mm2in = mm => (mm/IN).toFixed(2);
+const fmt   = (n, d) => Number(n).toFixed(d === undefined ? 1 : d);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const round32 = v => Math.round(v/SYS)*SYS;
+const sum   = a => a.reduce((x, y) => x + y, 0);
+
+let msgTimer = 0;
+function say(t){
+  const e = document.getElementById('st-msg');
+  e.textContent = t; e.style.opacity = '1';
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => { e.style.opacity = '0'; }, 2600);
+}
+function download(name, blob){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   1 · THE ASK
+   A search box is a promise that any sentence lands somewhere. It
+   does not have to land exactly - it has to land close enough that
+   the sliders finish the job. So the parse is deliberately shallow
+   and deliberately honest: it picks an archetype, pulls out any
+   figures with units, reads the features it knows, and then says
+   back what it read. Anything it did not understand is dropped where
+   you can see it was dropped, under READ in the inspector.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* Each archetype is a starting cabinet, in millimetres, plus how it
+   likes to be divided and what goes in the divisions. These are the
+   sizes the thing actually is: a credenza is 760 high because that is
+   where a credenza is, and a bookcase is 320 deep because that is a
+   book. */
+const ARCH = {
+  credenza:  { W:1800, H:760,  D:450, base:'plinth', bay:600, fill:'door',    label:'Credenza' },
+  sideboard: { W:1600, H:850,  D:450, base:'plinth', bay:540, fill:'door',    label:'Sideboard', topDrawers:true },
+  console:   { W:1800, H:500,  D:400, base:'plinth', bay:600, fill:'open',    label:'Media console', vent:true },
+  bookcase:  { W:900,  H:2100, D:320, base:'plinth', bay:800, fill:'open',    label:'Bookcase' },
+  shelving:  { W:1200, H:1800, D:320, base:'floor',  bay:600, fill:'open',    label:'Shelving' },
+  cube:      { W:760,  H:760,  D:380, base:'wall',   bay:360, fill:'open',    label:'Wall cube', grid:true },
+  cabinet:   { W:900,  H:900,  D:400, base:'plinth', bay:450, fill:'door',    label:'Cabinet' },
+  dresser:   { W:1200, H:800,  D:450, base:'plinth', bay:600, fill:'drawers', label:'Dresser', drawers:4 },
+  nightstand:{ W:450,  H:550,  D:400, base:'legs',   bay:450, fill:'drawers', label:'Nightstand', drawers:2 },
+  desk:      { W:1400, H:740,  D:700, base:'legs',   bay:460, fill:'drawers', label:'Desk', drawers:3, deck:true },
+  wardrobe:  { W:1000, H:2100, D:600, base:'plinth', bay:500, fill:'hang',    label:'Wardrobe' },
+  vanity:    { W:900,  H:800,  D:500, base:'plinth', bay:450, fill:'door',    label:'Vanity' },
+  coffee:    { W:1100, H:400,  D:600, base:'legs',   bay:550, fill:'open',    label:'Coffee table', deck:true },
+  bench:     { W:1200, H:450,  D:400, base:'plinth', bay:400, fill:'open',    label:'Bench', deck:true },
+  shoe:      { W:900,  H:1000, D:350, base:'plinth', bay:450, fill:'door',    label:'Shoe cabinet' },
+  filing:    { W:900,  H:740,  D:600, base:'plinth', bay:450, fill:'file',    label:'Filing cabinet', drawers:2 },
+  hutch:     { W:1200, H:1900, D:400, base:'plinth', bay:600, fill:'door',    label:'Hutch' },
+  island:    { W:1800, H:900,  D:700, base:'plinth', bay:600, fill:'door',    label:'Island' }
+};
+
+/* Words to archetypes. The right-hand side is the key above; the
+   left is anything a person might type for it. */
+const WORDS = [
+  ['credenza',   'credenza'],
+  ['sideboard',  'sideboard'], ['buffet','sideboard'], ['server','sideboard'],
+  ['media',      'console'],   ['tv','console'], ['television','console'],
+  ['console',    'console'],   ['stereo','console'], ['record player','console'], ['hifi','console'],
+  ['bookcase',   'bookcase'],  ['bookshelf','bookcase'], ['bookshelves','bookcase'], ['library','bookcase'],
+  ['shelving',   'shelving'],  ['shelves','shelving'], ['shelf unit','shelving'], ['etagere','shelving'],
+  ['cube',       'cube'],      ['cubby','cube'], ['cubbies','cube'], ['box shelf','cube'],
+  ['cabinet',    'cabinet'],   ['cupboard','cabinet'], ['pantry','cabinet'],
+  ['dresser',    'dresser'],   ['chest of drawers','dresser'], ['bureau','dresser'], ['tallboy','dresser'],
+  ['nightstand', 'nightstand'],['night stand','nightstand'], ['bedside','nightstand'],
+  ['desk',       'desk'],      ['writing table','desk'], ['workstation','desk'],
+  ['wardrobe',   'wardrobe'],  ['armoire','wardrobe'], ['closet','wardrobe'],
+  ['vanity',     'vanity'],    ['washstand','vanity'],
+  ['coffee table','coffee'],   ['coffee','coffee'],
+  ['bench',      'bench'],     ['entry bench','bench'], ['mudroom','bench'],
+  ['shoe',       'shoe'],      ['boot','shoe'],
+  ['filing',     'filing'],    ['file cabinet','filing'], ['files','filing'],
+  ['filing cabinet','filing'],  ['file drawers','filing'], ['flat file','filing'],
+  ['storage cabinet','cabinet'],['media cabinet','console'], ['record cabinet','console'],
+  ['shoe cabinet','shoe'],      ['bedside table','nightstand'], ['tv stand','console'],
+  ['display cabinet','cabinet'],['book case','bookcase'], ['cube shelf','cube'],
+  ['hutch',      'hutch'],     ['linen','hutch'],
+  ['island',     'island'],    ['kitchen island','island']
+];
+
+const NUMW = { one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10,
+               eleven:11, twelve:12, a:1, an:1, single:1, double:2, pair:2, triple:3 };
+
+/* Every feature the solver can actually build, and what it is called
+   in the wild. A feature either becomes a bay kind or a flag on the
+   carcass; nothing here is decoration. */
+const FEATS = [
+  { k:'litter',  words:['litter','litterbox','litter box','cat box','kitty','cat'], bay:true,
+    note:'a bay with a 200 x 250 entry, no shelf, a vented back and a pan that lifts out' },
+  { k:'record',  words:['record','records','vinyl','lp','lps','albums'], bay:true,
+    note:'340 mm clear and dividers about every 320, which is what stops a sleeve leaning' },
+  { k:'hang',    words:['hang','hanging','rail','rod','coats','clothes'], bay:true,
+    note:'an oval rail on end supports, 1100 above the bay floor' },
+  { k:'file',    words:['file','files','filing','hanging files','legal','letter'], bay:true,
+    note:'drawers deep enough for hanging files, with rails set to the paper' },
+  { k:'drawers', words:['drawer','drawers'], bay:true, note:'drawer bank' },
+  { k:'door',    words:['door','doors','closed','hidden','concealed'], bay:true, note:'doors' },
+  { k:'open',    words:['open','openshelf','display','niche'], bay:true, note:'open bay' },
+  { k:'vent',    words:['vent','vented','ventilation','electronics','amp','receiver','console','airflow'],
+    flag:'vent', note:'slots in the back, over the gear' },
+  { k:'cable',   words:['cable','cables','cord','wire','wires','grommet'], flag:'cable',
+    note:'a 60 mm grommet through the back' },
+  { k:'wall',    words:['floating','wall mounted','wall-mounted','wall hung','wall-hung','hanging on the wall','mounted'],
+    flag:'wall', note:'no base: a French cleat' },
+  { k:'legs',    words:['legs','leg','feet','raised','mid century','mid-century'], flag:'legs',
+    note:'levelling legs instead of a plinth' },
+  { k:'plinth',  words:['plinth','toe kick','toekick','base','recessed'], flag:'plinth',
+    note:'a recessed plinth' },
+  { k:'adj',     words:['adjustable','adjust'], flag:'adj', note:'shelves on pins' },
+  { k:'glass',   words:['glass','glazed'], flag:'glass', note:'noted, not built: a glazed door wants a frame' },
+  { k:'lock',    words:['lock','locking','lockable'], flag:'lock', note:'noted, not built' }
+];
+
+function parseAsk(raw){
+  const q = ' ' + String(raw || '').toLowerCase().replace(/[\u2019\u2018]/g, "'")
+                   .replace(/[,;:]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const read = [], dropped = [];
+  let arch = null, archWord = null;
+
+  /* the archetype: longest phrase wins, so "coffee table" beats
+     "table" and "file cabinet" beats "cabinet" */
+  let best = 0;
+  for(const [word, key] of WORDS){
+    if(q.indexOf(' ' + word) >= 0 && word.length > best){ best = word.length; arch = key; archWord = word; }
+  }
+
+  /* the figures. A unit is believed. Without one, anything under 100
+     is read as inches, because nobody means 60 millimetres, and 100
+     or over is read as millimetres, because nobody means 1800 inches. */
+  const dims = {};
+  const unit = (n, u) => {
+    switch(u){
+      case 'mm': return n;
+      case 'cm': return n*10;
+      case 'm':  return n*1000;
+      case 'in': case 'inch': case 'inches': case '"': case "''": return n*IN;
+      case 'ft': case 'feet': case 'foot': case "'": return n*12*IN;
+      default:   return n < 100 ? n*IN : n;
+    }
+  };
+  const UNITS = '(?:mm|cm|m|in|inch|inches|ft|feet|foot|"|\'\')?';
+  /* 1800 x 760 x 450, in whatever units, is width, height, depth */
+  const trip = q.match(new RegExp('(\\d+(?:\\.\\d+)?)\\s*' + UNITS + '\\s*[x\u00d7]\\s*(\\d+(?:\\.\\d+)?)\\s*' +
+                                  UNITS + '\\s*(?:[x\u00d7]\\s*(\\d+(?:\\.\\d+)?)\\s*' + UNITS + ')?'));
+  const tail = q.match(/(?:\d[\d.]*)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')/);
+  if(trip){
+    const u = tail ? tail[1] : '';
+    dims.W = unit(parseFloat(trip[1]), u);
+    dims.H = unit(parseFloat(trip[2]), u);
+    if(trip[3]) dims.D = unit(parseFloat(trip[3]), u);
+    read.push(trip[3] ? 'three figures, read as width, height, depth' : 'two figures, read as width and height');
+  }
+  /* a figure with a word attached to it: "48 inches wide", "2.4 m tall" */
+  const AXIS = [
+    [/(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')?\s*(?:wide|width|long|across)/, 'W'],
+    [/(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')?\s*(?:tall|high|height)/,       'H'],
+    [/(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')?\s*(?:deep|depth)/,             'D'],
+    [/(?:wide|width)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')?/,   'W'],
+    [/(?:tall|high|height)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')?/, 'H'],
+    [/(?:deep|depth)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')?/,   'D']
+  ];
+  for(const [re, key] of AXIS){
+    const m = q.match(re);
+    if(m && dims[key] === undefined){ dims[key] = unit(parseFloat(m[1]), m[2] || ''); }
+  }
+
+  /* counts: "three drawers", "2 doors", "four cubes", "5 bays" */
+  const countOf = nouns => {
+    for(const n of nouns){
+      /* up to two words may sit between the count and the noun, but
+         none of them may be another count: "3 bays 2 rows" is two
+         counts, not one count of rows */
+      const skip = '(?:(?!\\d|' + Object.keys(NUMW).join('\\b|') + '\\b)\\w+\\s+){0,2}?';
+      const m = q.match(new RegExp('(\\d+|' + Object.keys(NUMW).join('|') + ')\\s+' + skip + n));
+      if(m){ const v = NUMW[m[1]] !== undefined ? NUMW[m[1]] : parseInt(m[1], 10); if(v > 0 && v < 40) return v; }
+    }
+    return null;
+  };
+  /* a bare small number against an axis word is a count of bays or
+     rows, not a figure: "four wide", "two high" */
+  const bareCount = (words) => {
+    const m = q.match(new RegExp('(\\d+|' + Object.keys(NUMW).join('|') + ')\\s+(?:' + words + ')'));
+    if(!m) return null;
+    const v = NUMW[m[1]] !== undefined ? NUMW[m[1]] : parseInt(m[1], 10);
+    return (v > 0 && v <= 12 && !/\d+\s*(mm|cm|m|in|inch|inches|ft|feet|foot|"|'')/.test(m[0])) ? v : null;
+  };
+  const nWide = bareCount('wide|across|abreast');
+  const nHigh = bareCount('high|tall|up');
+
+  const nDrawer = countOf(['drawers?']);
+  const nDoor   = countOf(['doors?']);
+  const nBay    = countOf(['bays?', 'cubes?', 'cubbies', 'compartments?', 'sections?', 'columns?']) || nWide;
+  const nShelf  = countOf(['shelves', 'shelf']);
+  const nRow    = countOf(['rows?', 'tiers?', 'levels?']) || nHigh;
+
+  /* features */
+  const feats = {}, flags = {};
+  for(const f of FEATS){
+    for(const w of f.words){
+      if(q.indexOf(' ' + w) >= 0 || q.indexOf(w + ' ') >= 0){
+        if(f.bay) feats[f.k] = true; else flags[f.flag] = true;
+        read.push(f.note);
+        break;
+      }
+    }
+  }
+  /* "cat" alone is not a litter bay - "cat box", "litter", or cat
+     with a box word. Keep the false positive out. */
+  if(feats.litter && !/litter|cat box|kitty|cat\s+(box|bathroom|loo|toilet)/.test(q)) delete feats.litter;
+
+  if(!arch){
+    /* no noun we know. Infer from what was asked for: drawers mean a
+       dresser, hanging means a wardrobe, records mean a console. */
+    if(feats.hang) arch = 'wardrobe';
+    else if(feats.file) arch = 'filing';
+    else if(feats.record) arch = 'console';
+    else if(feats.drawers || nDrawer) arch = 'dresser';
+    else if(feats.litter) arch = 'credenza';
+    else if(nBay && flags.wall) arch = 'cube';
+    else arch = 'cabinet';
+    dropped.push('no cabinet named, so it was taken as a ' + ARCH[arch].label.toLowerCase());
+  }
+
+  return { q:String(raw || '').trim(), arch, archWord, dims, feats, flags,
+           nDrawer, nDoor, nBay, nShelf, nRow, read, dropped };
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   2 · THE SOLVE
+   The parse becomes a cabinet here, and from here down nothing is
+   guessed. The cabinet is a grid: columns divided by full-height
+   vertical panels, rows divided by shelves that fit between them.
+   One cell of that grid is one bay, and a bay knows what it holds.
+
+   Coordinates, once, for the whole file:
+     x  0 at the left end, running to W
+     y  0 at the front edge, running back to D
+     z  0 at the floor, running up to H
+   ══════════════════════════════════════════════════════════════════ */
+
+function fromAsk(a){
+  const A = ARCH[a.arch];
+  const S = {
+    q:a.q, arch:a.arch, label:A.label,
+    W:Math.round(a.dims.W || A.W), H:Math.round(a.dims.H || A.H), D:Math.round(a.dims.D || A.D),
+    base:A.base, cols:1, rows:1, cells:[],
+    construction:'dado', slides:'under', back:'full',
+    pull:'bar', ctc:128,
+    vent:!!(A.vent || a.flags.vent), cable:!!a.flags.cable, adj:true,
+    notes:[], read:a.read.slice(), dropped:a.dropped.slice(), feats:a.feats, flags:a.flags
+  };
+  if(a.flags.wall)   S.base = 'wall';
+  if(a.flags.legs)   S.base = 'legs';
+  if(a.flags.plinth) S.base = 'plinth';
+  if(a.flags.glass)  S.notes.push('Glass doors were asked for. System cuts slab fronts, so the schedule lists solid ones; a glazed door wants a cope-and-stick frame, which is not sheet work.');
+  if(a.flags.lock)   S.notes.push('A lock was asked for. Nothing is bored for it: pick the cylinder first, then the bore goes in the front at the hardware stage.');
+
+  /* how many columns. The archetype has a bay it likes; the width
+     decides how many of those fit, and no bay is allowed past the
+     span the shelf can carry. */
+  /* a count with no width sets the width: the bay is the figure that
+     is known, and the overall is the one that follows from it */
+  if(a.nBay && a.dims.W === undefined) S.W = Math.round(a.nBay*(A.bay + T) + T);
+  if(a.nRow && a.dims.H === undefined && A.grid)
+    S.H = Math.round(a.nRow*(A.bay + T) + T + (A.base === 'plinth' || A.base === 'legs' ? PLINTH_H : 0));
+  const Wint = S.W - 2*T;
+  let cols = a.nBay || Math.max(1, Math.round(Wint/A.bay));
+  const maxBay = A.fill === 'open' ? SPAN_MAX : 900;
+  while(cols < 24 && (Wint - (cols - 1)*T)/cols > maxBay) cols++;
+  S.cols = clamp(cols, 1, 24);
+
+  /* how many rows. A cube grid squares itself off; everything else
+     is one row unless the ask put a drawer bank over doors. */
+  const Hint = S.H - baseHeight(S) - 2*T;
+  if(A.grid){
+    S.rows = a.nRow || Math.max(1, Math.round(Hint/((Wint - (S.cols-1)*T)/S.cols)));
+    S.rows = clamp(S.rows, 1, 12);
+  } else if(A.topDrawers || (a.feats.drawers && a.feats.door)){
+    S.rows = 2;
+  } else {
+    S.rows = a.nRow || 1;
+  }
+
+  /* fill the grid. The bottom row carries the archetype's own fill;
+     a second row over it is the drawer bank. */
+  const fillOf = (r) => {
+    if(S.rows > 1 && r === S.rows - 1 && (A.topDrawers || (a.feats.drawers && a.feats.door))) return 'drawers';
+    if(A.grid) return 'open';
+    return A.fill;
+  };
+  for(let r = 0; r < S.rows; r++){
+    const row = [];
+    for(let c = 0; c < S.cols; c++) row.push({ kind:fillOf(r), n:0, shelves:0 });
+    S.cells.push(row);
+  }
+
+  /* the features land in bays. A litter bay goes to an end, because
+     a cat wants a wall at its back and the entry wants an end panel
+     to go through. Records go next to it, or to the middle. */
+  const bottom = S.cells[0];
+  const put = (kind, where) => {
+    const c = where === 'end' ? bottom.length - 1 : Math.floor((bottom.length - 1)/2);
+    bottom[c].kind = kind;
+    return c;
+  };
+  if(a.feats.litter) S.litterCol = put('litter', 'end');
+  if(a.feats.record){
+    let c = 0;
+    while(c < bottom.length && bottom[c].kind === 'litter') c++;
+    if(c < bottom.length) bottom[c].kind = 'record';
+  }
+  if(a.feats.hang)   for(const cell of bottom) if(cell.kind !== 'litter') cell.kind = 'hang';
+  if(a.feats.file)   for(const cell of bottom) if(cell.kind !== 'litter') cell.kind = 'file';
+  if(a.feats.drawers && !A.topDrawers && !a.feats.door)
+    for(const cell of bottom) if(cell.kind === A.fill) cell.kind = 'drawers';
+  if(a.feats.open && !a.feats.door)
+    for(const cell of bottom) if(cell.kind === 'door') cell.kind = 'open';
+  if(a.feats.door && !a.feats.drawers && !a.feats.litter && A.fill !== 'door')
+    for(const cell of bottom) if(cell.kind === 'open') cell.kind = 'door';
+
+  /* drawer counts. The ask may say how many in total; spread them
+     over the drawer bays and let the remainder fall to the left. */
+  const drawerCells = [];
+  for(const row of S.cells) for(const cell of row) if(cell.kind === 'drawers' || cell.kind === 'file') drawerCells.push(cell);
+  const overDoors = S.rows > 1 && (A.topDrawers || (a.feats.drawers && a.feats.door)) &&
+                    drawerCells.length === S.cols;
+  const want = a.nDrawer || (overDoors ? S.cols :
+                             (A.drawers ? A.drawers * (A.fill === 'drawers' ? S.cols : 1) : null));
+  if(drawerCells.length){
+    const per = want ? Math.max(1, Math.round(want/drawerCells.length)) : (A.drawers || 3);
+    let left = want || per*drawerCells.length;
+    drawerCells.forEach((cell, i) => {
+      const n = i === drawerCells.length - 1 ? Math.max(1, left) : Math.max(1, Math.min(per, left - (drawerCells.length - 1 - i)));
+      cell.n = clamp(n, 1, 8);
+      left -= cell.n;
+    });
+  }
+  if(a.nShelf) for(const row of S.cells) for(const cell of row)
+    if(cell.kind === 'open' || cell.kind === 'door') cell.shelves = clamp(a.nShelf, 0, 12);
+
+  return S;
+}
+
+function baseHeight(S){
+  return S.base === 'plinth' ? PLINTH_H : S.base === 'legs' ? PLINTH_H : 0;
+}
+
+/* ── the geometry ─────────────────────────────────────────────────
+   Everything below reads S and returns figures. No part is made
+   here; this is only where things are. */
+function geom(S){
+  const bh    = baseHeight(S);
+  const Hc    = S.H - bh;                       // the carcass, off the floor
+  const Wint  = S.W - 2*T;
+  const Hint  = Hc - 2*T;
+  const Dclr  = S.back === 'full' ? S.D - BACK_IN - BACK_GW : S.D;   // front face to the back panel
+  const bayW  = (Wint - (S.cols - 1)*T)/S.cols;
+
+  /* row heights. A drawer bank over doors takes a fixed 200; every
+     other row shares what is left. */
+  const fixed = [];
+  for(let r = 0; r < S.rows; r++){
+    const allDrawers = S.cells[r].every(c => c.kind === 'drawers');
+    fixed.push(S.rows > 1 && r === S.rows - 1 && allDrawers && S.arch !== 'dresser' ? 200 : null);
+  }
+  const fixedSum = sum(fixed.filter(v => v !== null));
+  const free = fixed.filter(v => v === null).length;
+  const freeH = (Hint - (S.rows - 1)*T - fixedSum)/Math.max(1, free);
+  const rowH = fixed.map(v => v === null ? freeH : v);
+
+  /* where each column and row opening sits */
+  const colX = [];
+  for(let c = 0; c < S.cols; c++){
+    const x0 = T + c*(bayW + T);
+    colX.push([x0, x0 + bayW]);
+  }
+  const rowZ = [];
+  let z = bh + T;
+  for(let r = 0; r < S.rows; r++){ rowZ.push([z, z + rowH[r]]); z += rowH[r] + T; }
+
+  /* the face band of a cell: it laps half of whatever divides it
+     from the next cell, and stops short of the carcass edge by the
+     outside reveal. */
+  const faceBand = (r, c) => {
+    const x0 = c === 0 ? 0 : colX[c][0] - T/2;
+    const x1 = c === S.cols - 1 ? S.W : colX[c][1] + T/2;
+    const z0 = r === 0 ? bh : rowZ[r][0] - T/2;
+    const z1 = r === S.rows - 1 ? S.H : rowZ[r][1] + T/2;
+    return {
+      x0: x0 + (c === 0 ? REV_OUT : REV_MID/2),
+      x1: x1 - (c === S.cols - 1 ? REV_OUT : REV_MID/2),
+      z0: z0 + (r === 0 ? REV_OUT : REV_MID/2),
+      z1: z1 - (r === S.rows - 1 ? REV_OUT : REV_MID/2)
+    };
+  };
+
+  /* every face in the cabinet, each one a panel with a job */
+  const faces = [];
+  for(let r = 0; r < S.rows; r++) for(let c = 0; c < S.cols; c++){
+    const cell = S.cells[r][c], b = faceBand(r, c);
+    const w = b.x1 - b.x0, h = b.z1 - b.z0;
+    if(cell.kind === 'door'){
+      if(w > 620){
+        const half = (w - REV_MID)/2;
+        faces.push({ kind:'door', r, c, x0:b.x0, w:half, z0:b.z0, h, hand:'L' });
+        faces.push({ kind:'door', r, c, x0:b.x0 + half + REV_MID, w:half, z0:b.z0, h, hand:'R' });
+      } else {
+        faces.push({ kind:'door', r, c, x0:b.x0, w, z0:b.z0, h, hand:(c >= S.cols/2 ? 'R' : 'L') });
+      }
+    } else if(cell.kind === 'drawers' || cell.kind === 'file'){
+      const n = clamp(Math.max(1, cell.n), 1, Math.max(1, Math.floor(h/110)));
+      const fh = (h - (n - 1)*REV_MID)/n;
+      for(let i = 0; i < n; i++)
+        faces.push({ kind:'front', r, c, i, x0:b.x0, w, z0:b.z0 + i*(fh + REV_MID), h:fh });
+    } else if(cell.kind === 'litter' && S.litterDoor !== false){
+      faces.push({ kind:'door', r, c, x0:b.x0, w, z0:b.z0, h, hand:(c >= S.cols/2 ? 'R' : 'L'), cat:(S.catIn === 'door') });
+    }
+  }
+
+  /* the drawer runner that fits the box: the longest Blum or
+     Accuride length that still clears the back */
+  const fam = S.slides === 'under' ? SLIDE_U : SLIDE_B;
+  let slide = fam[0];
+  for(const L of fam) if(L <= Dclr - 5) slide = L;
+
+  return { bh, Hc, Wint, Hint, Dclr, bayW, rowH, colX, rowZ, faces, faceBand, slide,
+           overall:{ W:S.W, H:S.H, D:S.D + (faces.length ? FACE_T : 0) } };
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   3 · THE PARTS
+   One pass over the cabinet, writing down every panel and every hole
+   in it. A part carries its finished size, which edges get banded,
+   where it sits in space, and the operations the machine performs on
+   it in its own coordinates: x along the length, y across the width,
+   origin at the lower left of the face that goes up on the table.
+
+   Joinery is a stopped dado and a confirmat, which is the one method
+   that needs nothing but the router. The dado is 9 mm deep and
+   18.2 mm wide, stopped 12 mm short of the front edge so the joint
+   never shows on a banded edge; the panel that lands in it is
+   notched 12 x 9 at that corner to suit. The confirmat goes through
+   the face of the side into the edge of the panel: the 7 mm
+   clearance hole is bored here, the 5 mm pilot is drilled through it
+   into the edge with the joint closed. Dowels are offered too, but
+   they want a doweller or a line borer, and that is a different
+   shop.
+   ══════════════════════════════════════════════════════════════════ */
+const BAND_T   = 1.0;                   // 1 mm ABS
+const DADO_D   = 9.0;
+const DADO_W   = T + 0.2;
+const DADO_STOP= 12.0;
+const CONF_CLR = 7.0;                   // confirmat clearance, in the face
+const CONF_PIT = 96.0;                  // and roughly every 96 along a joint
+
+function build(S){
+  const G = geom(S);
+  const parts = [], boxes = [], warn = [];
+  const { bh, Hc, Wint, Hint, Dclr, bayW, rowH, colX, rowZ, faces, slide } = G;
+
+  const P = o => { parts.push(Object.assign({ qty:1, mat:'18', grain:'length', band:{}, ops:[], place:[] }, o)); return parts[parts.length-1]; };
+  const bore = (x, y, d, z, face) => ({ t:'bore', x, y, d, z, face:face || 'A' });
+  const groove = (x0, y0, x1, y1, w, z, face) => ({ t:'groove', x0, y0, x1, y1, w, z, face:face || 'A' });
+  const pocket = (x0, y0, x1, y1, z, face) => ({ t:'pocket', x0, y0, x1, y1, z, face:face || 'A' });
+  const box = (p, x0, y0, z0, x1, y1, z1, kind) => { const b = { x0, y0, z0, x1, y1, z1, kind:kind || p.kind, name:p.name }; p.place.push(b); boxes.push(b); return b; };
+  /* hardware that is drawn but not cut */
+  const deco = (x0, y0, z0, x1, y1, z1) => { boxes.push({ x0, y0, z0, x1, y1, z1, kind:'face', name:'pull' }); };
+  /* a cut-through panel is four pieces round the hole: a and b are
+     the two in-plane axes, named in the order the caller passes */
+  const boxHole = (p, lo, hi, hole, thin, kind) => {
+    const A = thin === 'x' ? 'y' : 'x', B = 'z';
+    const mk = (o) => {
+      const q = Object.assign({}, lo, hi, o);
+      box(p, q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, kind);
+    };
+    const base = { x0:lo.x0, y0:lo.y0, z0:lo.z0, x1:hi.x1, y1:hi.y1, z1:hi.z1 };
+    const put = (o) => { const q = Object.assign({}, base, o); box(p, q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, kind); };
+    put({ z1:hole.b0 });
+    put({ z0:hole.b1 });
+    if(A === 'y'){
+      put({ z0:hole.b0, z1:hole.b1, y1:hole.a0 });
+      put({ z0:hole.b0, z1:hole.b1, y0:hole.a1 });
+    } else {
+      put({ z0:hole.b0, z1:hole.b1, x1:hole.a0 });
+      put({ z0:hole.b0, z1:hole.b1, x0:hole.a1 });
+    }
+  };
+
+  /* ── where the system holes go ───────────────────────────────────
+     Two lines up the panel, 37 in from the front edge and 37 in from
+     the back, 5 mm holes at 32 mm pitch. They start a pitch above
+     the deck the bay sits on, so a shelf can never land on the deck
+     itself. */
+  const pinRows = (opsOut, zBot, zTop, depth, xOf) => {
+    if(!S.adj) return 0;
+    let n = 0;
+    const y2 = depth - SYS_FR;
+    for(let z = Math.ceil((zBot + SYS)/SYS)*SYS; z <= zTop - SYS; z += SYS){
+      opsOut.push(bore(xOf(z), SYS_FR, PIN_D, PIN_Z));
+      if(y2 > SYS_FR + 64) opsOut.push(bore(xOf(z), y2, PIN_D, PIN_Z));
+      n += y2 > SYS_FR + 64 ? 2 : 1;
+    }
+    return n;
+  };
+
+  /* how many hinges a door takes, which is a published figure and
+     not an opinion: Blum's own table by leaf height */
+  const hingeCount = h => h <= 900 ? 2 : h <= 1600 ? 3 : h <= 2000 ? 4 : 5;
+  const hingeZs = (z0, h) => {
+    const n = hingeCount(h), inset = 100, out = [];
+    if(n === 2) return [z0 + inset, z0 + h - inset];
+    for(let i = 0; i < n; i++) out.push(z0 + inset + i*(h - 2*inset)/(n - 1));
+    return out;
+  };
+
+  /* ── 3.1 the two sides ───────────────────────────────────────────
+     Grain runs up. The inside face is up on the table, so the left
+     and right are mirrors and are cut as two different parts, not as
+     a pair. */
+  const sideOps = (hand) => {
+    const ops = [];
+    /* the back groove, stopped nowhere: it runs right through, and
+       the end of it is covered by the deck */
+    if(S.back === 'full')
+      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, Hc, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
+    /* the dados for the two decks, stopped short of the front */
+    for(const z of [T/2, Hc - T/2])
+      ops.push(groove(z, DADO_STOP, z, S.D, DADO_W, DADO_D));
+    /* the confirmat clearance holes through the face, into the deck
+       edges beyond */
+    for(const z of [T/2, Hc - T/2]){
+      const n = Math.max(2, Math.round(S.D/CONF_PIT));
+      for(let i = 0; i < n; i++)
+        ops.push(bore(z, DADO_STOP + 24 + i*(S.D - DADO_STOP - 48)/Math.max(1, n - 1), CONF_CLR, T + 1));
+    }
+    /* row shelves land in dados too */
+    for(let r = 1; r < S.rows; r++)
+      ops.push(groove(rowZ[r][0] - T/2 - bh, DADO_STOP, rowZ[r][0] - T/2 - bh, Dclr, DADO_W, DADO_D));
+    /* the pin rows, bay by bay */
+    let pins = 0;
+    const c = hand === 'L' ? 0 : S.cols - 1;
+    for(let r = 0; r < S.rows; r++){
+      const cell = S.cells[r][c];
+      if(cell.kind === 'open' || cell.kind === 'door' || cell.kind === 'litter')
+        pins += pinRows(ops, rowZ[r][0] - bh, rowZ[r][1] - bh, Dclr, z => z);
+    }
+    /* hinge plates for any door hung off this side */
+    for(const f of faces){
+      if(f.kind !== 'door') continue;
+      const onThis = (hand === 'L' && f.c === 0 && f.hand === 'L') || (hand === 'R' && f.c === S.cols - 1 && f.hand === 'R');
+      if(!onThis) continue;
+      for(const hz of hingeZs(f.z0, f.h)){
+        ops.push(bore(hz - bh - 16, SYS_FR, PIN_D, PIN_Z));
+        ops.push(bore(hz - bh + 16, SYS_FR, PIN_D, PIN_Z));
+      }
+    }
+    /* and the cat, if the litter bay is at this end */
+    if(S.litterCol !== undefined && S.catIn === 'side'){
+      const c2 = S.litterCol;
+      if((hand === 'L' && c2 === 0) || (hand === 'R' && c2 === S.cols - 1)){
+        const z0 = rowZ[0][0] - bh + CAT_SILL;
+        ops.push({ t:'cutout', kind:'cat', x0:z0, y0:Dclr/2 - CAT_W/2, x1:z0 + CAT_H, y1:Dclr/2 + CAT_W/2, r:CAT_R });
+      }
+    }
+    return ops;
+  };
+  for(const hand of ['L', 'R']){
+    const p = P({ name:'Side ' + hand, kind:'carcass', L:Hc, W:S.D, band:{ E1:false, E2:false, L1:true, L2:false },
+                  ops:sideOps(hand), note:'inside face up' });
+    const x0 = hand === 'L' ? 0 : S.W - T;
+    const cut = p.ops.find(o => o.t === 'cutout');
+    if(cut) boxHole(p, { x0, y0:0, z0:bh }, { x1:x0 + T, y1:S.D, z1:S.H },
+                    { a0:cut.y0, a1:cut.y1, b0:bh + cut.x0, b1:bh + cut.x1 }, 'x');
+    else box(p, x0, 0, bh, x0 + T, S.D, S.H);
+  }
+
+  /* ── 3.2 the decks ───────────────────────────────────────────────
+     Top and bottom span between the sides and sit in their dados,
+     notched at the front corners where the dado stops. */
+  const deckOps = () => {
+    const ops = [];
+    if(S.back === 'full')
+      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, Wint, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
+    for(const x of [0, Wint - DADO_STOP])
+      ops.push(pocket(x, 0, x + DADO_STOP, DADO_D, T + 1));
+    /* dados where the verticals land */
+    for(let c = 1; c < S.cols; c++)
+      ops.push(groove(colX[c][0] - T - T/2, DADO_STOP, colX[c][0] - T - T/2, Dclr, DADO_W, DADO_D));
+    return ops;
+  };
+  const deck = {};
+  for(const which of ['Bottom', 'Top']){
+    const p = P({ name:which + ' deck', kind:'carcass', L:Wint, W:S.D, grain:'length',
+                  band:{ L1:true }, ops:deckOps(), note:'inside face up' });
+    const z0 = which === 'Bottom' ? bh : S.H - T;
+    box(p, T, 0, z0, S.W - T, S.D, z0 + T);
+    deck[which] = p;
+  }
+  /* a dado in whichever deck or shelf a panel is housed in: x on a
+     deck is measured from the left end of the deck, which starts one
+     side thickness in from the end of the cabinet */
+  const housedIn = (z, x) => {
+    if(Math.abs(z - bh) < T) return { p:deck.Bottom, off:T };
+    if(Math.abs(z - (S.H - T)) < T + 0.1) return { p:deck.Top, off:T };
+    return null;
+  };
+
+  /* ── 3.3 the verticals ───────────────────────────────────────────
+     Full interior height, bored on both faces: the machine cuts one
+     side, the part flips about its length, and the second row of
+     holes lands on the same grid because the grid is symmetrical
+     about the panel. */
+  const vertL = Hint + 2*DADO_D;
+  const vz = z => z - (bh + T - DADO_D);          // carcass z into vertical-panel x
+  for(let c = 1; c < S.cols; c++){
+    const ops = [];
+    /* the two ends drop into dados in the decks, and the dados stop
+       short of the front, so the ends are notched to suit */
+    ops.push(pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1));
+    ops.push(pocket(vertL - DADO_STOP, 0, vertL, DADO_D, DADO_D + 1));
+    for(let r = 1; r < S.rows; r++)
+      ops.push(groove(vz(rowZ[r][0] - T/2), DADO_STOP, vz(rowZ[r][0] - T/2), Dclr, DADO_W, DADO_D));
+    let pins = 0;
+    for(let r = 0; r < S.rows; r++){
+      const k = [S.cells[r][c-1].kind, S.cells[r][c].kind];
+      if(k.some(v => v === 'open' || v === 'door' || v === 'litter'))
+        pins += pinRows(ops, vz(rowZ[r][0]), vz(rowZ[r][1]), Dclr, z => z);
+    }
+    for(const f of faces){
+      if(f.kind !== 'door') continue;
+      const onThis = (f.hand === 'L' && f.c === c) || (f.hand === 'R' && f.c === c - 1);
+      if(!onThis) continue;
+      for(const hz of hingeZs(f.z0, f.h)){
+        ops.push(bore(vz(hz) - 16, SYS_FR, PIN_D, PIN_Z));
+        ops.push(bore(vz(hz) + 16, SYS_FR, PIN_D, PIN_Z));
+      }
+    }
+    const p = P({ name:'Vertical ' + c, kind:'carcass', L:vertL, W:Dclr, band:{ L1:true }, ops,
+                  note:'bored both faces, flip about the length' });
+    box(p, colX[c][0] - T, 0, bh + T - DADO_D, colX[c][0], Dclr, S.H - T + DADO_D);
+  }
+
+  /* ── 3.4 the row shelves ─────────────────────────────────────────
+     Fixed, one per bay per row boundary, in dados both ends. */
+  for(let r = 1; r < S.rows; r++) for(let c = 0; c < S.cols; c++){
+    const shL = bayW + 2*DADO_D;
+    const p = P({ name:'Fixed shelf R' + r + 'C' + (c+1), kind:'shelf', L:shL, W:Dclr, band:{ L1:true },
+                  ops:[pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1),
+                       pocket(shL - DADO_STOP, 0, shL, DADO_D, DADO_D + 1)] });
+    box(p, colX[c][0] - DADO_D, 0, rowZ[r][0] - T, colX[c][1] + DADO_D, Dclr, rowZ[r][0]);
+  }
+
+  /* ── 3.5 what is in each bay ─────────────────────────────────────── */
+  const drawers = [];
+  for(let r = 0; r < S.rows; r++) for(let c = 0; c < S.cols; c++){
+    const cell = S.cells[r][c];
+    const x0 = colX[c][0], x1 = colX[c][1], z0 = rowZ[r][0], z1 = rowZ[r][1];
+    const clearH = z1 - z0;
+
+    if(cell.kind === 'open' || cell.kind === 'door'){
+      const n = cell.shelves || (S.adj ? Math.max(0, Math.round(clearH/340) - 1) : 0);
+      for(let i = 0; i < n; i++){
+        const z = z0 + (i + 1)*clearH/(n + 1);
+        const p = P({ name:'Shelf R' + (r+1) + 'C' + (c+1), kind:'shelf', L:bayW - 2, W:Dclr - 15,
+                      band:{ L1:true }, ops:[] });
+        box(p, x0 + 1, 0, z - T/2, x1 - 1, Dclr - 15, z + T/2);
+      }
+      if(bayW > SPAN_MAX) warn.push('Bay ' + (c+1) + ' spans ' + Math.round(bayW) + ' mm. An 18 mm shelf sags past ' + SPAN_MAX + ' under books: add a column, or take the shelves out of that bay.');
+    }
+
+    if(cell.kind === 'record'){
+      const n = Math.max(1, Math.ceil(bayW/LP_PITCH)) - 1;
+      const divL = clearH + 2*DADO_D;
+      for(let i = 0; i < n; i++){
+        const x = x0 + (i + 1)*bayW/(n + 1);
+        const p = P({ name:'Record divider', kind:'shelf', L:divL, W:Dclr - 20, band:{ L1:true },
+                      ops:[pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1),
+                           pocket(divL - DADO_STOP, 0, divL, DADO_D, DADO_D + 1)] });
+        box(p, x - T/2, 0, z0 - DADO_D, x + T/2, Dclr - 20, z1 + DADO_D);
+        for(const zz of [z0, z1]){
+          const host = housedIn(zz === z0 ? zz - T : zz, x);
+          if(host) host.p.ops.push(groove(x - host.off, DADO_STOP, x - host.off, Dclr - 20, DADO_W, DADO_D));
+        }
+      }
+      if(clearH < LP_CLEAR) warn.push('The record bay is ' + Math.round(clearH) + ' mm clear. A 12 inch sleeve wants ' + LP_CLEAR + ': raise the cabinet or drop a row.');
+      if(S.D < 360) warn.push('At ' + S.D + ' mm deep a record stands proud of the carcass. 380 is the shallowest that holds one.');
+    }
+
+    if(cell.kind === 'litter'){
+      /* the pan stands on a floor of its own, so the bay can be
+         emptied without taking the cabinet apart */
+      const p = P({ name:'Litter tray floor', kind:'shelf', L:bayW - 2, W:Dclr - 20,
+                    band:{ L1:true, L2:true, E1:true, E2:true },
+                    note:'lies loose on the deck and lifts out with the pan' });
+      box(p, x0 + 1, 0, z0, x1 - 1, Dclr - 20, z0 + T);
+      if(clearH < 420) warn.push('The litter bay is ' + Math.round(clearH) + ' mm clear. A high-sided pan and a cat standing in it want 420.');
+      if(bayW < 520) warn.push('The litter bay is ' + Math.round(bayW) + ' mm wide. A 480 pan wants 520 to go in and out.');
+    }
+
+    if(cell.kind === 'hang'){
+      if(clearH < HANG_UP + 120) warn.push('A rail at ' + HANG_UP + ' leaves ' + Math.round(clearH - HANG_UP) + ' mm over it. Shirts want 1100 under the rail and a hand wants 120 over it.');
+    }
+
+    if(cell.kind === 'drawers' || cell.kind === 'file'){
+      const n = Math.max(1, cell.n);
+      const bandFaces = faces.filter(f => f.kind === 'front' && f.r === r && f.c === c);
+      const clrW = x1 - x0;
+      const boxW = clrW - (S.slides === 'under' ? 42 : 25.4);
+      bandFaces.forEach((f, i) => {
+        const boxH = clamp(Math.min(f.h - 24, clearH - 30), 60, 300);
+        const zb = f.z0 + 16;
+        drawers.push({ r, c, i, boxW, boxH, len:slide, z:zb, x:x0 + (clrW - boxW)/2, kind:cell.kind });
+        const sideP = P({ name:'Drawer side', kind:'drawer', L:slide, W:boxH, mat:'15', qty:2,
+          band:{ L1:true },
+          ops:[groove(0, DRW_GUP + DRW_BT/2, slide, DRW_GUP + DRW_BT/2, BACK_GW, 8),
+               pocket(slide - 40, boxH - 12, slide - 10, boxH, 16)] });
+        box(sideP, x0 + (clrW - boxW)/2, 2, zb, x0 + (clrW - boxW)/2 + DRW_T, 2 + slide, zb + boxH);
+        box(sideP, x0 + (clrW + boxW)/2 - DRW_T, 2, zb, x0 + (clrW + boxW)/2, 2 + slide, zb + boxH);
+        const endL = boxW - 2*DRW_T;
+        const endP = P({ name:'Drawer front/back', kind:'drawer', L:endL, W:boxH, mat:'15', qty:2,
+          band:{ L1:true },
+          ops:[groove(0, DRW_GUP + DRW_BT/2, endL, DRW_GUP + DRW_BT/2, BACK_GW, 8)] });
+        box(endP, x0 + (clrW - boxW)/2 + DRW_T, 2, zb, x0 + (clrW + boxW)/2 - DRW_T, 2 + DRW_T, zb + boxH);
+        box(endP, x0 + (clrW - boxW)/2 + DRW_T, 2 + slide - DRW_T, zb, x0 + (clrW + boxW)/2 - DRW_T, 2 + slide, zb + boxH);
+        const btL = endL + 14, btW = slide - 2*DRW_T + 14;
+        const btP = P({ name:'Drawer bottom', kind:'drawer', L:btL, W:btW, mat:'6', grain:'free', band:{} });
+        box(btP, x0 + (clrW - boxW)/2 + DRW_T - 7, 2 + DRW_T - 7, zb + DRW_GUP, x0 + (clrW + boxW)/2 - DRW_T + 7, 2 + slide - DRW_T + 7, zb + DRW_GUP + DRW_BT);
+      });
+      if(cell.kind === 'file'){
+        const clear = Math.min(boxW - 2*DRW_T, slide - 2*DRW_T);
+        if(clear < FILE_LTR) warn.push('A file drawer here is ' + Math.round(clear) + ' mm clear. Letter files want ' + FILE_LTR + ' and legal wants ' + FILE_LGL + '.');
+      }
+      if(slide < 300) warn.push('At ' + S.D + ' mm deep the longest runner that fits is ' + slide + ' mm. A drawer that short is better open.');
+    }
+  }
+  G.drawers = drawers;
+
+  /* ── 3.6 the faces ───────────────────────────────────────────────
+     Full overlay: the fronts cover the carcass, 1.5 mm in at the
+     outside and 3 mm apart from each other. The hinge pattern is
+     Blum's: a 35 mm cup 22.5 in from the edge, two 8 mm press-in
+     points 45 apart and 9.5 further in, which lands them on 32 - the
+     system pitch turning up again, which is not a coincidence. */
+  for(const f of faces){
+    const isDoor = f.kind === 'door';
+    const L = isDoor ? f.h : f.w, Wd = isDoor ? f.w : f.h;
+    const ops = [];
+    if(isDoor){
+      const yc = f.hand === 'L' ? CUP_EDGE : f.w - CUP_EDGE;
+      const yd = f.hand === 'L' ? CUP_EDGE + CUP_OFF : f.w - CUP_EDGE - CUP_OFF;
+      for(const hz of hingeZs(f.z0, f.h)){
+        const x = hz - f.z0;
+        ops.push(bore(x, yc, CUP_D, CUP_Z));
+        ops.push(bore(x - CUP_SCR/2, yd, DOWEL_D, 12));
+        ops.push(bore(x + CUP_SCR/2, yd, DOWEL_D, 12));
+      }
+      if(S.pull === 'bar'){
+        const yp = f.hand === 'L' ? f.w - 50 : 50;
+        ops.push(bore(f.h/2 - S.ctc/2, yp, 5, FACE_T + 1));
+        ops.push(bore(f.h/2 + S.ctc/2, yp, 5, FACE_T + 1));
+      }
+      if(f.cat)
+        ops.push({ t:'cutout', kind:'cat', x0:CAT_SILL, y0:f.w/2 - CAT_W/2, x1:CAT_SILL + CAT_H, y1:f.w/2 + CAT_W/2, r:CAT_R });
+    } else if(S.pull === 'bar'){
+      ops.push(bore(f.w/2 - S.ctc/2, f.h/2, 5, FACE_T + 1));
+      ops.push(bore(f.w/2 + S.ctc/2, f.h/2, 5, FACE_T + 1));
+    }
+    if(S.pull === 'edge')
+      ops.push(pocket(isDoor ? L - 15 : 0, isDoor ? 0 : Wd - 15, L, Wd, 10, 'B'));
+
+    const p = P({ name:isDoor ? ('Door ' + (f.c + 1) + (f.hand || '')) : ('Front R' + (f.r + 1) + 'C' + (f.c + 1) + '.' + (f.i + 1)),
+                  kind:'face', L, W:Wd, grain:isDoor ? 'length' : 'length',
+                  band:{ L1:true, L2:true, E1:true, E2:true }, ops, note:'outside face down' });
+    const cut = ops.find(o => o.t === 'cutout');
+    if(cut) boxHole(p, { x0:f.x0, y0:-FACE_T, z0:f.z0 }, { x1:f.x0 + f.w, y1:0, z1:f.z0 + f.h },
+                    { a0:f.x0 + cut.y0, a1:f.x0 + cut.y1, b0:f.z0 + cut.x0, b1:f.z0 + cut.x1 }, 'y', 'face');
+    else box(p, f.x0, -FACE_T, f.z0, f.x0 + f.w, 0, f.z0 + f.h, 'face');
+    /* the pull itself, drawn where its two bores are */
+    if(S.pull === 'bar'){
+      const BAR = 13, OFF = 30;
+      const y1 = -FACE_T, y0 = y1 - OFF - BAR;
+      if(isDoor){
+        const px = f.x0 + (f.hand === 'L' ? f.w - 50 : 50);
+        const z1 = f.z0 + f.h/2 + S.ctc/2, z0 = f.z0 + f.h/2 - S.ctc/2;
+        deco(px - BAR/2, y0, z0 - 18, px + BAR/2, y0 + BAR, z1 + 18);
+        for(const z of [z0, z1]) deco(px - BAR/2, y0 + BAR, z - BAR/2, px + BAR/2, y1, z + BAR/2);
+      } else {
+        const pz = f.z0 + f.h/2;
+        const x0 = f.x0 + f.w/2 - S.ctc/2, x1 = f.x0 + f.w/2 + S.ctc/2;
+        deco(x0 - 18, y0, pz - BAR/2, x1 + 18, y0 + BAR, pz + BAR/2);
+        for(const x of [x0, x1]) deco(x - BAR/2, y0 + BAR, pz - BAR/2, x + BAR/2, y1, pz + BAR/2);
+      }
+    }
+    f.part = p;
+  }
+
+  /* ── 3.7 the back ────────────────────────────────────────────────
+     6 mm, captured on all four edges, which is what makes the
+     carcass square and keeps it square. It also carries whatever has
+     to pass through the back of the cabinet. */
+  if(S.back === 'full'){
+    const bw = Wint + 2*(BACK_GD - 1), bhh = Hint + 2*(BACK_GD - 1);
+    const ops = [];
+    if(S.vent) for(let c = 0; c < S.cols; c++){
+      const xc = colX[c][0] + bayW/2 - T;
+      for(let i = 0; i < 6; i++)
+        ops.push(pocket(xc - 60 + i*24, bhh*0.55, xc - 60 + i*24 + 10, bhh*0.55 + 90, BACK_T + 1));
+    }
+    if(S.litterCol !== undefined){
+      const xc = colX[S.litterCol][0] + bayW/2 - T;
+      for(let i = 0; i < 4; i++)
+        ops.push(pocket(xc - 45 + i*30, 40, xc - 45 + i*30 + 10, 160, BACK_T + 1));
+    }
+    if(S.cable) ops.push(bore(bw/2, bhh*0.3, 60, BACK_T + 1));
+    const p = P({ name:'Back', kind:'back', L:bw, W:bhh, mat:'6', grain:'free', band:{}, ops,
+                  note:'in the groove all round' });
+    box(p, T - (BACK_GD - 1), S.D - BACK_IN - BACK_GW, bh + T - (BACK_GD - 1),
+          S.W - T + (BACK_GD - 1), S.D - BACK_IN - BACK_GW + BACK_T, S.H - T + (BACK_GD - 1), 'back');
+    if(bw > SHEET_L - 2*EDGEGAP || bhh > SHEET_W - 2*EDGEGAP)
+      warn.push('The back is ' + Math.round(bw) + ' x ' + Math.round(bhh) + ' and will not nest on a 2440 x 1220 sheet. Split it on a vertical and screw the joint to that panel, or buy a 3050 sheet.');
+  }
+
+  /* ── 3.8 what it stands on ───────────────────────────────────────── */
+  if(S.base === 'plinth'){
+    const d = S.D - PLINTH_SET;
+    const endP = P({ name:'Plinth end', kind:'base', L:d, W:PLINTH_H, qty:2, band:{} });
+    box(endP, 0, PLINTH_SET, 0, T, S.D, PLINTH_H);
+    box(endP, S.W - T, PLINTH_SET, 0, S.W, S.D, PLINTH_H);
+    const railL = S.W - 2*T;
+    const railP = P({ name:'Plinth rail', kind:'base', L:railL, W:PLINTH_H, qty:2, band:{} });
+    box(railP, T, PLINTH_SET, 0, S.W - T, PLINTH_SET + T, PLINTH_H);
+    box(railP, T, S.D - T, 0, S.W - T, S.D, PLINTH_H);
+    const cross = Math.max(0, Math.round(S.W/1200) - 1);
+    if(cross){
+      const cp = P({ name:'Plinth cross rail', kind:'base', L:d - 2*T, W:PLINTH_H, qty:cross, band:{} });
+      for(let i = 0; i < cross; i++){
+        const x = T + (i + 1)*(S.W - 2*T)/(cross + 1);
+        box(cp, x - T/2, PLINTH_SET + T, 0, x + T/2, S.D - T, PLINTH_H);
+      }
+    }
+  }
+  if(S.base === 'wall'){
+    const cl = P({ name:'French cleat', kind:'base', L:Wint - 4, W:120, qty:2,
+                   band:{}, note:'ripped 45\u00b0 down the middle after cutting: one half on the wall, one on the carcass' });
+    box(cl, T + 2, S.D - BACK_IN - BACK_GW - T, S.H - T - 140, S.W - T - 2, S.D - BACK_IN - BACK_GW, S.H - T - 20);
+  }
+
+  /* ── 3.9 the same part twice is one line ─────────────────────────── */
+  const bykey = new Map();
+  for(const p of parts){
+    const key = [p.name, Math.round(p.L*10), Math.round(p.W*10), p.mat, JSON.stringify(p.ops)].join('|');
+    if(bykey.has(key)){
+      const q = bykey.get(key);
+      q.qty += p.qty;
+      q.place = q.place.concat(p.place);
+    } else bykey.set(key, p);
+  }
+  const list = [...bykey.values()];
+  const order = { carcass:0, shelf:1, face:2, drawer:3, back:4, base:5 };
+  list.sort((a, b) => (order[a.kind] - order[b.kind]) || (b.L*b.W - a.L*a.W));
+  list.forEach((p, i) => {
+    p.id = String(i + 1).padStart(2, '0');
+    p.bandM = ((p.band.L1 ? p.L : 0) + (p.band.L2 ? p.L : 0) + (p.band.E1 ? p.W : 0) + (p.band.E2 ? p.W : 0))*p.qty/1000;
+    p.cutL = p.L - (p.band.E1 ? BAND_T : 0) - (p.band.E2 ? BAND_T : 0);
+    p.cutW = p.W - (p.band.L1 ? BAND_T : 0) - (p.band.L2 ? BAND_T : 0);
+  });
+
+  const hw = hardware(S, G, list);
+  checks(S, G, list, warn);
+  return { S, G, parts:list, boxes, hw, warn };
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   4 · THE HARDWARE PULL
+   What the shop orders before the file arrives. Counted off the
+   parts, not estimated: a hinge for every cup bored, a plate for
+   every hinge, four pins for every shelf that moves, a confirmat for
+   every 7 mm clearance hole in a face.
+   ══════════════════════════════════════════════════════════════════ */
+function hardware(S, G, parts){
+  const out = [], add = (key, qty, where) => {
+    if(qty <= 0) return;
+    const h = HW[key];
+    const found = out.find(o => o.key === key);
+    if(found){ found.qty += qty; if(where && found.where.indexOf(where) < 0) found.where += ', ' + where; }
+    else out.push({ key, qty, unit:h.unit || 'ea', item:h.name, pn:h.pn, each:h.each, where:where || '' });
+  };
+  const count = (p, pred) => p.ops.filter(pred).length*p.qty;
+
+  let cups = 0, conf = 0, pinholes = 0, pullBores = 0;
+  for(const p of parts){
+    cups     += count(p, o => o.t === 'bore' && o.d === CUP_D);
+    conf     += count(p, o => o.t === 'bore' && o.d === CONF_CLR);
+    pinholes += count(p, o => o.t === 'bore' && o.d === PIN_D && o.y >= SYS_FR - 0.1);
+    pullBores+= count(p, o => o.t === 'bore' && o.d === 5 && o.z > FACE_T);
+  }
+  add('hinge', cups, 'doors');
+  add('plate', cups, 'sides and verticals');
+  add('conf',  conf, 'deck joints');
+
+  /* a shelf that moves takes four pins; the pin holes themselves are
+     a field, and the field is not the count */
+  const movable = parts.filter(p => p.kind === 'shelf' && p.name.indexOf('Fixed') < 0 && p.name.indexOf('divider') < 0 && p.name.indexOf('tray') < 0);
+  add('pin', sum(movable.map(p => p.qty))*4, 'adjustable shelves');
+
+  const nd = G.drawers.length;
+  if(nd){
+    if(S.slides === 'under'){
+      add('slideU', nd, G.slide + ' mm');
+      add('lockL', nd, 'one per drawer');
+      add('lockR', nd, 'one per drawer');
+    } else {
+      add('slideB', nd, G.slide + ' mm');
+    }
+    add('screw16', nd*8, 'runners');
+    add('screw30', nd*4, 'fronts to boxes');
+  }
+  const files = G.drawers.filter(d => d.kind === 'file').length;
+  add('filerail', files, 'file drawers');
+
+  if(S.pull !== 'none') add('pull', pullBores/2, S.ctc + ' mm centres');
+  if(S.base === 'legs'){
+    const n = 4 + 2*Math.max(0, Math.round(S.W/900) - 1);
+    add('leg', n, 'under the bottom deck');
+    add('legclip', 2, 'toe board');
+  }
+  if(S.base === 'plinth') add('screw30', 16, 'plinth');
+  if(S.base === 'wall')   add('screw30', 2*Math.max(2, Math.round(S.W/400)), 'cleat to studs');
+
+  let rails = 0;
+  for(const row of S.cells) for(const cell of row) if(cell.kind === 'hang') rails++;
+  if(rails){ add('rail', Math.round(rails*G.bayW), 'cut to bay width'); add('railend', rails*2, 'rail supports'); }
+  if(S.cable) add('grommet', 1, 'back panel');
+  if(S.litterCol !== undefined){ add('catgrom', 1, 'entry edge'); add('pan', 1, 'the bay is sized round it'); }
+
+  const band = sum(parts.map(p => p.bandM || 0));
+  if(band > 0) add('band', Math.ceil(band*1.12), 'exposed edges, 12% over');
+  for(const o of out) o.cost = o.qty*o.each;
+  return out;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   5 · THE CHECKS
+   Warnings are not opinions about taste. Each is a figure crossing a
+   limit that the material, the hardware or the sheet sets.
+   ══════════════════════════════════════════════════════════════════ */
+function checks(S, G, parts, warn){
+  const usableL = SHEET_L - 2*EDGEGAP, usableW = SHEET_W - 2*EDGEGAP;
+  for(const p of parts){
+    const fits = (p.cutL <= usableL && p.cutW <= usableW) ||
+                 (p.grain === 'free' && p.cutW <= usableL && p.cutL <= usableW);
+    if(!fits) warn.push(p.name + ' is ' + Math.round(p.cutL) + ' x ' + Math.round(p.cutW) +
+      ' and does not fit a 2440 x 1220 sheet with grain running the right way.');
+  }
+  /* mass, from 680 kg/m3 birch ply */
+  const area = t => sum(parts.filter(p => p.mat === t).map(p => p.cutL*p.cutW*p.qty))/1e6;
+  const kg = area('18')*0.018*680 + area('15')*0.015*680 + area('6')*0.006*680;
+  G.kg = kg;
+  if(S.base === 'wall' && kg > 45)
+    warn.push('At about ' + Math.round(kg) + ' kg empty this is heavy for a cleat. Hit every stud, or stand it on legs.');
+  for(const f of G.faces){
+    if(f.kind === 'door' && f.h > 2000)
+      warn.push('A door ' + Math.round(f.h) + ' mm tall takes five hinges and still moves with the season. Two doors over one another read better and stay flatter.');
+    if(f.kind === 'front' && f.w > 1200)
+      warn.push('A drawer front ' + Math.round(f.w) + ' mm wide wants a 60 kg runner and a stiffer box than 15 mm ply.');
+  }
+  if(G.bayW < 250) warn.push('The bays are ' + Math.round(G.bayW) + ' mm clear. A hand, a hinge and a pull all want more than that.');
+  if(S.H > 1400 && S.base !== 'wall' && S.D < 400)
+    warn.push('At ' + S.H + ' tall and ' + S.D + ' deep this wants an anti-tip bracket into the wall whatever is in it.');
+  return warn;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   6 · THE NEST
+   First fit, decreasing height, by material. Grain is honoured: a
+   part whose grain runs down its length is never turned, because the
+   face veneer on a shelf and the face veneer on the side next to it
+   have to run the same way or the cabinet looks like two cabinets.
+   Only the 6 mm backs and bottoms are free to turn.
+   ══════════════════════════════════════════════════════════════════ */
+function nest(parts){
+  const mats = {};
+  for(const p of parts){
+    (mats[p.mat] = mats[p.mat] || []);
+    for(let i = 0; i < p.qty; i++) mats[p.mat].push({ p, inst:i + 1, L:p.cutL, W:p.cutW, grain:p.grain });
+  }
+  const usableL = SHEET_L - 2*EDGEGAP, usableW = SHEET_W - 2*EDGEGAP;
+
+  /* MaxRects: a sheet is a list of free rectangles, and a part lands
+     in the one it fits most tightly. Each part is placed with a kerf
+     on two of its sides, so the gap between any two parts is always
+     one cutter wide and the ones against the sheet edge still sit
+     inside the clamping margin. */
+  const splitFree = (free, used) => {
+    const out = [];
+    for(const f of free){
+      if(used.x >= f.x + f.w - 0.001 || used.x + used.w <= f.x + 0.001 ||
+         used.y >= f.y + f.h - 0.001 || used.y + used.h <= f.y + 0.001){ out.push(f); continue; }
+      if(used.x > f.x + 0.001)                    out.push({ x:f.x, y:f.y, w:used.x - f.x, h:f.h });
+      if(used.x + used.w < f.x + f.w - 0.001)     out.push({ x:used.x + used.w, y:f.y, w:f.x + f.w - used.x - used.w, h:f.h });
+      if(used.y > f.y + 0.001)                    out.push({ x:f.x, y:f.y, w:f.w, h:used.y - f.y });
+      if(used.y + used.h < f.y + f.h - 0.001)     out.push({ x:f.x, y:used.y + used.h, w:f.w, h:f.y + f.h - used.y - used.h });
+    }
+    return out.filter((a, i) => !out.some((b, j) => j !== i &&
+      a.x >= b.x - 0.001 && a.y >= b.y - 0.001 &&
+      a.x + a.w <= b.x + b.w + 0.001 && a.y + a.h <= b.y + b.h + 0.001 &&
+      (a.w*a.h < b.w*b.h - 0.001 || j < i)));
+  };
+
+  /* three ways of ordering the same parts, and the one that lands on
+     the fewest sheets wins. Sorting is most of what a nester is. */
+  const ORDERS = [
+    (a, b) => (Math.max(b.L, b.W) - Math.max(a.L, a.W)) || (b.L*b.W - a.L*a.W),
+    (a, b) => (b.L*b.W - a.L*a.W) || (b.L - a.L),
+    (a, b) => (b.W - a.W) || (b.L - a.L)
+  ];
+  const out = {};
+  for(const mat of Object.keys(mats)){
+    let bestRun = null;
+    for(const order of ORDERS){
+      const run = pack(mats[mat].slice().sort(order));
+      const score = run.length*1000 - sum(run.map(s => s.used));
+      if(!bestRun || score < bestRun.score) bestRun = { run, score };
+    }
+    out[mat] = bestRun.run;
+  }
+  return out;
+
+  function pack(items){
+    const sheets = [];
+    const mat = items.length ? items[0].p.mat : '18';
+    const newSheet = () => {
+      const s = { mat, items:[], used:0,
+                  free:[{ x:EDGEGAP, y:EDGEGAP, w:usableL + KERF, h:usableW + KERF }] };
+      sheets.push(s);
+      return s;
+    };
+    for(const it of items){
+      const forms = [[it.L, it.W, false]];
+      if(it.grain === 'free') forms.push([it.W, it.L, true]);
+      let best = null;
+      for(const s of sheets){
+        if(s.over) continue;
+        for(const f of s.free) for(const [L, W, rot] of forms){
+          const iw = L + KERF, ih = W + KERF;
+          if(iw > f.w + 0.001 || ih > f.h + 0.001) continue;
+          const score = Math.min(f.w - iw, f.h - ih), tie = Math.max(f.w - iw, f.h - ih);
+          if(!best || score < best.score - 0.001 || (Math.abs(score - best.score) < 0.001 && tie < best.tie))
+            best = { s, f, L, W, rot, score, tie };
+        }
+      }
+      if(!best){
+        const fits = forms.some(([L, W]) => L <= usableL + 0.001 && W <= usableW + 0.001);
+        if(!fits){
+          const s = newSheet(); s.over = true; s.free = [];
+          s.items.push({ it, x:EDGEGAP, y:EDGEGAP, L:it.L, W:it.W, rot:false, over:true });
+          continue;
+        }
+        const s = newSheet();
+        const [L, W, rot] = forms.find(([l, w]) => l <= usableL + 0.001 && w <= usableW + 0.001);
+        best = { s, f:s.free[0], L, W, rot, score:0, tie:0 };
+      }
+      const { s, f, L, W, rot } = best;
+      s.items.push({ it, x:f.x, y:f.y, L, W, rot });
+      s.free = splitFree(s.free, { x:f.x, y:f.y, w:L + KERF, h:W + KERF });
+    }
+    for(const s of sheets) s.used = sum(s.items.map(i => i.L*i.W))/(SHEET_L*SHEET_W);
+    return sheets;
+  }
+}
+
+/* How long the job is on the table. Profile length at the feed, plus
+   a second and a half a hole, plus a tool change between the cutter
+   and each drill. Rapids and vacuum cycles are not counted, so the
+   figure is the optimistic end and says so. */
+function runtime(parts, sheetCount){
+  let cut = 0, holes = 0, pock = 0;
+  for(const p of parts){
+    const per = 2*(p.cutL + p.cutW)*Math.ceil((parseFloat(p.mat) + ONION)/PASS_Z);
+    cut += per*p.qty;
+    for(const o of p.ops){
+      if(o.t === 'bore') holes += p.qty;
+      else if(o.t === 'groove') pock += Math.hypot(o.x1 - o.x0, o.y1 - o.y0)*Math.ceil(o.z/PASS_Z)*p.qty;
+      else if(o.t === 'pocket') pock += 2*(Math.abs(o.x1 - o.x0) + Math.abs(o.y1 - o.y0))*p.qty;
+      else if(o.t === 'cutout') pock += 2*(Math.abs(o.x1 - o.x0) + Math.abs(o.y1 - o.y0))*p.qty;
+    }
+  }
+  const mins = (cut + pock)/FEED + holes*1.6/60 + sheetCount*3*TOOLCHG/60 + sheetCount*2;
+  return { mins, cut, holes, pock };
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   7 · THE VIEW
+   Flat panels, flat shading, black edges. Three tones and no more:
+   the face that looks up, the faces that look at you, the faces that
+   look sideways. It is a drawing that happens to rotate, which is
+   what a cabinet drawing should be - nothing here is trying to look
+   like a photograph of a thing that has not been made.
+   ══════════════════════════════════════════════════════════════════ */
+const cvs = document.getElementById('gl');
+const ovs = document.getElementById('ov');
+const gl  = cvs.getContext('webgl2', { antialias:true, alpha:false, preserveDrawingBuffer:true });
+
+const VS = `#version 300 es
+in vec3 a_p; in vec3 a_n;
+uniform mat4 u_mvp;
+out vec3 v_n;
+void main(){ v_n = a_n; gl_Position = u_mvp*vec4(a_p, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 v_n;
+uniform float u_flat;
+uniform vec3 u_paper, u_ink;
+out vec4 o;
+void main(){
+  if(u_flat > 0.5){ o = vec4(u_ink, 1.0); return; }
+  vec3 n = normalize(v_n);
+  /* top, front, side - and the far side a shade under the near */
+  float t = abs(n.y) > 0.5 ? 1.0 : (abs(n.z) > 0.5 ? 0.86 : 0.72);
+  if(n.y < -0.5) t = 0.60;
+  vec3 c = mix(u_ink, u_paper, t);
+  o = vec4(c, 1.0);
+}`;
+let prog = null, vaoF = null, vaoE = null, nF = 0, nE = 0, u = {};
+function sh(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.warn(gl.getShaderInfoLog(s));
+  return s;
+}
+if(gl){
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.bindAttribLocation(prog, 0, 'a_p'); gl.bindAttribLocation(prog, 1, 'a_n');
+  gl.linkProgram(prog);
+  u = { mvp:gl.getUniformLocation(prog, 'u_mvp'), flat:gl.getUniformLocation(prog, 'u_flat'),
+        paper:gl.getUniformLocation(prog, 'u_paper'), ink:gl.getUniformLocation(prog, 'u_ink') };
+  gl.enable(gl.DEPTH_TEST);
+}
+
+/* model space is x right, y back, z up; the world the camera turns in
+   is y up, so the two are not the same and the swap happens once */
+const toW = p => [p[0], p[2], -p[1]];
+const I4 = () => [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+function mul4(a, b){
+  const o = new Array(16);
+  for(let i = 0; i < 4; i++) for(let j = 0; j < 4; j++){
+    let s = 0; for(let k = 0; k < 4; k++) s += a[k*4 + j]*b[i*4 + k];
+    o[i*4 + j] = s;
+  }
+  return o;
+}
+const rotY = a => { const c = Math.cos(a), s = Math.sin(a); return [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]; };
+const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; };
+const tr   = (x, y, z) => [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];
+const ortho = (l, r, b, t, n, f) => [2/(r-l),0,0,0, 0,2/(t-b),0,0, 0,0,-2/(f-n),0,
+                                     -(r+l)/(r-l), -(t+b)/(t-b), -(f+n)/(f-n), 1];
+const xform = (m, p) => {
+  const [x, y, z] = p;
+  return [m[0]*x + m[4]*y + m[8]*z + m[12], m[1]*x + m[5]*y + m[9]*z + m[13],
+          m[2]*x + m[6]*y + m[10]*z + m[14]];
+};
+
+const CAM = { yaw:-37*Math.PI/180, pitch:22*Math.PI/180, zoom:1, panx:0, pany:0 };
+let MVP = I4(), VIEWPORT = { w:1, h:1 };
+
+function buildMesh(boxes, S, explode){
+  if(!gl) return;
+  const F = [], E = [];
+  const push = (arr, p, n) => { arr.push(p[0], p[1], p[2], n[0], n[1], n[2]); };
+  for(const b of boxes){
+    let dy = 0, dz = 0;
+    if(explode > 0){
+      if(b.kind === 'face') dy = -explode*220;
+      else if(b.kind === 'shelf') dz = explode*90;
+      else if(b.kind === 'back') dy = explode*160;
+      else if(b.kind === 'drawer') dy = -explode*130;
+      if(b.name && b.name.indexOf('Top deck') === 0) dz = explode*230;
+    }
+    const x0 = b.x0, x1 = b.x1, y0 = b.y0 + dy, y1 = b.y1 + dy, z0 = b.z0 + dz, z1 = b.z1 + dz;
+    const V = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]].map(toW);
+    const faces = [
+      [[0,1,2],[0,2,3], [0,-1,0]],     // down
+      [[4,6,5],[4,7,6], [0,1,0]],      // up
+      [[0,5,1],[0,4,5], [0,0,1]],      // front (-y model) -> +z world
+      [[3,2,6],[3,6,7], [0,0,-1]],     // back
+      [[0,3,7],[0,7,4], [-1,0,0]],     // left
+      [[1,5,6],[1,6,2], [1,0,0]]       // right
+    ];
+    for(const f of faces){
+      const n = f[2];
+      for(const t of [f[0], f[1]]) for(const i of t) push(F, V[i], n);
+    }
+    const ed = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    for(const [a, c] of ed){ push(E, V[a], [0,0,0]); push(E, V[c], [0,0,0]); }
+  }
+  const mk = data => {
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+    return vao;
+  };
+  vaoF = mk(F); nF = F.length/6;
+  vaoE = mk(E); nE = E.length/6;
+}
+
+function cssVar(n, fb){
+  const v = getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  return v || fb;
+}
+function rgb(c){
+  const m = c.match(/^#([0-9a-f]{6})$/i);
+  if(m){ const n = parseInt(m[1], 16); return [(n>>16&255)/255, (n>>8&255)/255, (n&255)/255]; }
+  const m2 = c.match(/rgba?\(([^)]+)\)/);
+  if(m2){ const a = m2[1].split(',').map(parseFloat); return [a[0]/255, a[1]/255, a[2]/255]; }
+  return [1, 1, 1];
+}
+
+function camera(S){
+  const bb = { x:[-40, S.W + 40], y:[-FACE_T - 40, S.D + 40], z:[-20, S.H + 20] };
+  const R = mul4(rotX(CAM.pitch), rotY(CAM.yaw));
+  const c = [(bb.x[0]+bb.x[1])/2, (bb.y[0]+bb.y[1])/2, (bb.z[0]+bb.z[1])/2];
+  const V = mul4(R, tr(...toW(c).map(v => -v)));
+  let e = [1e9, 1e9, -1e9, -1e9], zmin = 1e9, zmax = -1e9;
+  for(const x of bb.x) for(const y of bb.y) for(const z of bb.z){
+    const p = xform(V, toW([x, y, z]));
+    e = [Math.min(e[0], p[0]), Math.min(e[1], p[1]), Math.max(e[2], p[0]), Math.max(e[3], p[1])];
+    zmin = Math.min(zmin, p[2]); zmax = Math.max(zmax, p[2]);
+  }
+  const aw = VIEWPORT.w, ah = VIEWPORT.h;
+  const mw = (e[2]-e[0])/CAM.zoom, mh = (e[3]-e[1])/CAM.zoom;
+  const s = Math.min(aw/mw, ah/mh)*0.86;
+  const hw = aw/(2*s), hh = ah/(2*s);
+  const cx = (e[0]+e[2])/2 - CAM.panx/s, cy = (e[1]+e[3])/2 - CAM.pany/s;
+  const Pm = ortho(cx - hw, cx + hw, cy - hh, cy + hh, -(zmax + 4000), -(zmin - 4000));
+  return { MVP:mul4(Pm, V), s, cx, cy, hw, hh, V };
+}
+
+function draw(){
+  if(!gl) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const r = document.getElementById('view').getBoundingClientRect();
+  if(!(r.width > 0 && r.height > 0)) return;
+  const w = Math.max(1, Math.round(r.width*dpr)), h = Math.max(1, Math.round(r.height*dpr));
+  if(cvs.width !== w || cvs.height !== h){ cvs.width = w; cvs.height = h; }
+  VIEWPORT = { w:r.width, h:r.height };
+  gl.viewport(0, 0, w, h);
+  const paper = rgb(cssVar('--render-paper', cssVar('--paper', '#ffffff')));
+  const ink   = rgb(cssVar('--render-ink', cssVar('--ink', '#000000')));
+  gl.clearColor(paper[0], paper[1], paper[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if(!vaoF || !nF) return;
+  const cam = camera(D.S);
+  MVP = cam.MVP; CAMFIT = cam;
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(u.mvp, false, new Float32Array(MVP));
+  gl.uniform3fv(u.paper, paper); gl.uniform3fv(u.ink, ink);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.2, 1.2);
+  gl.uniform1f(u.flat, 0);
+  gl.bindVertexArray(vaoF); gl.drawArrays(gl.TRIANGLES, 0, nF);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.uniform1f(u.flat, 1);
+  gl.bindVertexArray(vaoE); gl.drawArrays(gl.LINES, 0, nE);
+  gl.bindVertexArray(null);
+}
+let CAMFIT = null;
+
+/* ── the figures over the view ─────────────────────────────────────
+   Three lines and three numbers: width along the front, height up
+   the near end, depth back from the near corner. Both units,
+   because the hardware is metric and the shop is not. */
+const prj = p => {
+  const [x, y, z] = p;
+  const cx = MVP[0]*x + MVP[4]*y + MVP[8]*z + MVP[12];
+  const cy = MVP[1]*x + MVP[5]*y + MVP[9]*z + MVP[13];
+  return [(cx*0.5 + 0.5)*VIEWPORT.w, (1 - (cy*0.5 + 0.5))*VIEWPORT.h];
+};
+const P3 = p => prj(toW(p));
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function overlay(){
+  const S = D.S, G = D.G;
+  const dimc = cssVar('--render-t2', cssVar('--t2', 'rgba(0,0,0,.56)'));
+  const txtc = cssVar('--render-t1', cssVar('--t1', 'rgba(0,0,0,.92)'));
+  ovs.setAttribute('viewBox', '0 0 ' + VIEWPORT.w + ' ' + VIEWPORT.h);
+  if(VIEW === 'nest'){ ovs.innerHTML = nestSVG(); return; }
+  let s = '';
+  const mid = P3([S.W/2, S.D/2, S.H/2]);
+  const line = (a, b, label, off) => {
+    const pa = P3(a), pb = P3(b);
+    /* both ends move by the same vector, or the dimension line is not
+       parallel to what it measures and the witness lines splay */
+    const mx0 = (pa[0] + pb[0])/2 - mid[0], my0 = (pa[1] + pb[1])/2 - mid[1];
+    const n = Math.hypot(mx0, my0) || 1;
+    const ox = mx0/n*off, oy = my0/n*off;
+    const A = [pa[0] + ox, pa[1] + oy], B = [pb[0] + ox, pb[1] + oy];
+    const ang = Math.atan2(B[1] - A[1], B[0] - A[0])*180/Math.PI;
+    const mx = (A[0] + B[0])/2, my = (A[1] + B[1])/2;
+    s += '<line x1="' + pa[0].toFixed(1) + '" y1="' + pa[1].toFixed(1) + '" x2="' + A[0].toFixed(1) +
+         '" y2="' + A[1].toFixed(1) + '" stroke="' + dimc + '" stroke-width="0.8" opacity="0.45"/>';
+    s += '<line x1="' + pb[0].toFixed(1) + '" y1="' + pb[1].toFixed(1) + '" x2="' + B[0].toFixed(1) +
+         '" y2="' + B[1].toFixed(1) + '" stroke="' + dimc + '" stroke-width="0.8" opacity="0.45"/>';
+    s += '<line x1="' + A[0].toFixed(1) + '" y1="' + A[1].toFixed(1) + '" x2="' + B[0].toFixed(1) +
+         '" y2="' + B[1].toFixed(1) + '" stroke="' + dimc + '" stroke-width="1.1"/>';
+    s += '<text x="' + mx.toFixed(1) + '" y="' + my.toFixed(1) + '" fill="' + txtc +
+         '" font-family="Helvetica Neue,Helvetica,Arial" font-size="11" text-anchor="middle" dy="-5"' +
+         ' transform="rotate(' + (Math.abs(ang) > 90 ? ang + 180 : ang).toFixed(1) + ' ' + mx.toFixed(1) + ' ' + my.toFixed(1) + ')">' +
+         esc(label) + '</text>';
+  };
+  const front = -(D.G.faces.length ? FACE_T : 0);
+  line([0, front, 0], [S.W, front, 0], Math.round(S.W) + ' \u00b7 ' + mm2in(S.W) + '"', VIEW === 'front' ? 62 : 46);
+  /* a figure that the view has foreshortened to nothing is noise:
+     depth does not exist in a front elevation, height does not in a
+     plan */
+  if(VIEW !== 'plan')
+    line([0, front, 0], [0, front, S.H], Math.round(S.H) + ' \u00b7 ' + mm2in(S.H) + '"', 46);
+  if(VIEW !== 'front')
+    line([S.W, front, 0], [S.W, S.D, 0], Math.round(S.D + (D.G.faces.length ? FACE_T : 0)) + ' \u00b7 ' + mm2in(S.D) + '"', 40);
+  if(VIEW === 'front'){
+    for(let c = 0; c < S.cols; c++){
+      const a = P3([G.colX[c][0], front, 0]), b = P3([G.colX[c][1], front, 0]);
+      s += '<line x1="' + a[0].toFixed(1) + '" y1="' + (a[1] + 15).toFixed(1) + '" x2="' + b[0].toFixed(1) +
+           '" y2="' + (b[1] + 15).toFixed(1) + '" stroke="' + dimc + '" stroke-width="1"/>';
+      s += '<text x="' + ((a[0] + b[0])/2).toFixed(1) + '" y="' + (a[1] + 27).toFixed(1) + '" fill="' + dimc +
+           '" font-family="Helvetica Neue,Helvetica,Arial" font-size="10" text-anchor="middle">' +
+           Math.round(G.bayW) + '</text>';
+    }
+  }
+  ovs.innerHTML = s;
+}
+
+/* ── the nest, drawn where the model was ──────────────────────────── */
+function nestSVG(){
+  const sheets = [];
+  for(const mat of ['18', '15', '6']) if(D.nest[mat]) for(const s of D.nest[mat]) sheets.push(s);
+  if(!sheets.length) return '';
+  const cols = Math.max(1, Math.min(sheets.length, Math.floor(Math.sqrt(sheets.length*VIEWPORT.w/VIEWPORT.h)) || 1));
+  const rows = Math.ceil(sheets.length/cols);
+  const pad = 26, lab = 16;
+  const cw = (VIEWPORT.w - pad*(cols + 1))/cols, ch = (VIEWPORT.h - pad*(rows + 1) - lab*rows)/rows;
+  const k = Math.max(0.004, Math.min(cw/SHEET_L, ch/SHEET_W)*NESTZ);
+  NESTK = k;
+  const rule = cssVar('--render-t3', cssVar('--t3', 'rgba(0,0,0,.34)'));
+  const ink  = cssVar('--render-t1', cssVar('--t1', '#000'));
+  const soft = cssVar('--render-t2', cssVar('--t2', 'rgba(0,0,0,.5)'));
+  let s = '<g font-family="Helvetica Neue,Helvetica,Arial">';
+  sheets.forEach((sh, i) => {
+    const cx = i % cols, cy = Math.floor(i/cols);
+    const ox = pad + cx*(cw + pad) + (cw - SHEET_L*k)/2 + NESTPX;
+    const oy = pad + lab + cy*(ch + pad + lab) + (ch - SHEET_W*k)/2 + NESTPY;
+    s += '<rect x="' + ox.toFixed(1) + '" y="' + oy.toFixed(1) + '" width="' + (SHEET_L*k).toFixed(1) +
+         '" height="' + (SHEET_W*k).toFixed(1) + '" fill="none" stroke="' + rule + '" stroke-width="1"/>';
+    s += '<rect x="' + (ox + EDGEGAP*k).toFixed(1) + '" y="' + (oy + EDGEGAP*k).toFixed(1) +
+         '" width="' + ((SHEET_L - 2*EDGEGAP)*k).toFixed(1) + '" height="' + ((SHEET_W - 2*EDGEGAP)*k).toFixed(1) +
+         '" fill="none" stroke="' + rule + '" stroke-width="0.6" stroke-dasharray="3 3"/>';
+    s += '<text x="' + ox.toFixed(1) + '" y="' + (oy - 6).toFixed(1) + '" fill="' + soft +
+         '" font-size="10" letter-spacing="1.6">SHEET ' + (i + 1) + ' \u00b7 ' + sh.mat + ' MM \u00b7 ' +
+         (sh.used*100).toFixed(0) + '% USED' + (sh.over ? ' \u00b7 OVERSIZE' : '') + '</text>';
+    for(const it of sh.items){
+      const x = ox + it.x*k, y = oy + it.y*k, w = it.L*k, h = it.W*k;
+      s += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) +
+           '" height="' + h.toFixed(1) + '" fill="none" stroke="' + ink + '" stroke-width="1.1"/>';
+      /* the holes, where they actually are, because a nest that does
+         not show them is a nest of rectangles and not of parts. The
+         same map the DXF and the G-code use, so the three cannot
+         drift apart. */
+      const SP = (px, py) => { const q = mapPt(it, px, py); return [ox + q[0]*k, oy + q[1]*k]; };
+      for(const o of it.it.p.ops){
+        if(o.t === 'bore'){
+          const [cx2, cy2] = SP(o.x, o.y);
+          s += '<circle cx="' + cx2.toFixed(1) + '" cy="' + cy2.toFixed(1) + '" r="' +
+               Math.max(0.6, o.d/2*k).toFixed(2) + '" fill="none" stroke="' + soft + '" stroke-width="0.6"/>';
+        } else if(o.t === 'groove'){
+          const a = SP(o.x0, o.y0), b = SP(o.x1, o.y1);
+          s += '<line x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) +
+               '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) +
+               '" stroke="' + soft + '" stroke-width="' + Math.max(0.5, o.w*k).toFixed(2) + '" opacity="0.45"/>';
+        } else if(o.t === 'pocket' || o.t === 'cutout'){
+          const a = SP(o.x0, o.y0), b = SP(o.x1, o.y1);
+          s += '<rect x="' + Math.min(a[0], b[0]).toFixed(1) + '" y="' + Math.min(a[1], b[1]).toFixed(1) +
+               '" width="' + Math.abs(b[0] - a[0]).toFixed(1) + '" height="' + Math.abs(b[1] - a[1]).toFixed(1) +
+               '" rx="' + ((o.r || 0)*k).toFixed(1) + '" fill="none" stroke="' + soft + '" stroke-width="0.7"' +
+               (o.t === 'cutout' ? '' : ' stroke-dasharray="2 2"') + '/>';
+        }
+      }
+      if(w > 34 && h > 13)
+        s += '<text x="' + (x + 4).toFixed(1) + '" y="' + (y + 11).toFixed(1) + '" fill="' + soft +
+             '" font-size="' + Math.min(10, Math.max(6, h/4)).toFixed(1) + '">' + esc(it.it.p.id) +
+             (it.it.p.qty > 1 ? '.' + it.it.inst : '') + '</text>';
+    }
+  });
+  return s + '</g>';
+}
+
+/* ── rulers ───────────────────────────────────────────────────────
+   A scale, not a coordinate: the ticks are millimetres of the object
+   at whatever the view is currently sized to. */
+function rulers(){
+  const rh = document.getElementById('rulerH'), rv = document.getElementById('rulerV');
+  if(!rh || !rh.getBoundingClientRect().width) return;
+  const k = VIEW === 'nest'
+    ? (NESTK || 0.1)
+    : (CAMFIT ? CAMFIT.s : 0.1);
+  if(!isFinite(k) || k <= 0){ rh.innerHTML = ''; rv.innerHTML = ''; return; }
+  const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  let step = steps[steps.length - 1];
+  for(const v of steps) if(v*k >= 7){ step = v; break; }
+  const major = step*(step*k >= 34 ? 1 : (step*k >= 14 ? 2 : 5));
+  const rule = cssVar('--t3', 'rgba(0,0,0,.34)');
+  const mk = (svg, len, horiz) => {
+    let s = '';
+    for(let i = 0; i*step*k < len + step*k; i++){
+      const v = i*step, p = v*k;
+      const isM = v % major === 0;
+      const t = isM ? 10 : 5;
+      s += horiz
+        ? '<line x1="' + p.toFixed(1) + '" y1="' + (18 - t) + '" x2="' + p.toFixed(1) + '" y2="18" stroke="' + rule + '" stroke-width="0.7"/>'
+        : '<line x1="' + (18 - t) + '" y1="' + p.toFixed(1) + '" x2="18" y2="' + p.toFixed(1) + '" stroke="' + rule + '" stroke-width="0.7"/>';
+      if(isM && v > 0 && p < len - 12)
+        s += horiz
+          ? '<text x="' + (p + 2).toFixed(1) + '" y="8" fill="' + rule + '" font-family="Helvetica Neue,Helvetica,Arial" font-size="7.5">' + v + '</text>'
+          : '<text x="3" y="' + (p - 2).toFixed(1) + '" fill="' + rule + '" font-family="Helvetica Neue,Helvetica,Arial" font-size="7.5" transform="rotate(-90 3 ' + (p - 2).toFixed(1) + ')">' + v + '</text>';
+    }
+    svg.setAttribute('viewBox', horiz ? '0 0 ' + len + ' 18' : '0 0 18 ' + len);
+    svg.innerHTML = s;
+  };
+  const r = document.getElementById('view').getBoundingClientRect();
+  mk(rh, Math.max(1, r.width), true);
+  mk(rv, Math.max(1, r.height), false);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   8 · THE PLATE
+   State, and the inspector that edits it. The ask makes the first
+   cabinet; everything after that is a slider, and every slider runs
+   the whole chain again - parts, hardware, nest, files. There is no
+   step where the drawing and the cut list can disagree.
+   ══════════════════════════════════════════════════════════════════ */
+let S = null, D = null, VIEW = 'iso', EXPLODE = 0;
+let NESTZ = 1, NESTPX = 0, NESTPY = 0, NESTK = 0.1;
+
+function resolve(){
+  D = build(S);
+  D.nest = nest(D.parts);
+  D.sheets = [];
+  for(const mat of ['18', '15', '6']) if(D.nest[mat]) for(const s of D.nest[mat]) D.sheets.push(s);
+  D.run = runtime(D.parts, D.sheets.length);
+  D.cost = {
+    sheet: D.sheets.filter(s => s.mat === '18').length*HW.sheet.each +
+           D.sheets.filter(s => s.mat === '15').length*HW.sheet15.each +
+           D.sheets.filter(s => s.mat === '6').length*HW.sheet6.each,
+    hw: sum(D.hw.map(h => h.cost))
+  };
+  if(gl) buildMesh(D.boxes.filter(b => SHOWFACE || b.kind !== 'face'), S, EXPLODE);
+}
+let SHOWFACE = true;
+
+function generate(q){
+  const a = parseAsk(q);
+  S = fromAsk(a);
+  if(S.litterCol !== undefined) S.catIn = (S.litterCol === 0 || S.litterCol === S.cols - 1) ? 'side' : 'door';
+  CAM.zoom = 1; CAM.panx = 0; CAM.pany = 0; EXPLODE = 0;
+  resolve();
+  buildPanel();
+  refresh();
+  say(S.label + ' \u00b7 ' + D.parts.length + ' parts \u00b7 ' + D.sheets.length + ' sheet' + (D.sheets.length === 1 ? '' : 's'));
+}
+
+/* ── inspector plumbing ───────────────────────────────────────────── */
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if(cls) e.className = cls; if(txt !== undefined) e.textContent = txt; return e; };
+function sect(title, id){
+  const s = el('div', 'sect'); if(id) s.id = id;
+  if(title) s.appendChild(el('h2', null, title));
+  document.getElementById('panel').appendChild(s);
+  return s;
+}
+function button(parent, label, fn, pressed){
+  const b = el('button', 'btn', label);
+  b.type = 'button';
+  if(pressed !== undefined) b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+  b.addEventListener('click', fn);
+  parent.appendChild(b);
+  return b;
+}
+function segment(parent, opts, get, set){
+  const g = el('div', 'seg');
+  const paint = () => [...g.children].forEach((b, i) => b.setAttribute('aria-pressed', opts[i][1] === get() ? 'true' : 'false'));
+  for(const [label, val] of opts){
+    const b = el('button', null, label);
+    b.type = 'button';
+    b.addEventListener('click', () => { set(val); paint(); });
+    g.appendChild(b);
+  }
+  paint();
+  parent.appendChild(g);
+  g.paint = paint;
+  return g;
+}
+/* a number you can drag sideways, and a rule with a bead under it */
+function numSlider(parent, label, get, set, min, max, step, unit){
+  const r = el('div', 'row');
+  r.appendChild(el('label', null, label));
+  const inp = el('input', 'num'); inp.type = 'number'; inp.value = Math.round(get());
+  inp.min = min; inp.max = max; inp.step = step || 1;
+  r.appendChild(inp);
+  r.appendChild(el('span', 'unit', unit === undefined ? 'mm' : unit));
+  parent.appendChild(r);
+  const sr = el('div', 'slrow');
+  const sl = el('input'); sl.type = 'range'; sl.min = min; sl.max = max; sl.step = step || 1; sl.value = get();
+  sr.appendChild(sl); parent.appendChild(sr);
+  const push = v => { set(clamp(Math.round(v), min, max)); inp.value = Math.round(get()); sl.value = get(); resolve(); refresh(); };
+  sl.addEventListener('input', () => push(parseFloat(sl.value)));
+  inp.addEventListener('change', () => push(parseFloat(inp.value)));
+  let dragging = false, x0 = 0, v0 = 0;
+  inp.addEventListener('pointerdown', e => {
+    if(document.activeElement === inp) return;
+    dragging = true; x0 = e.clientX; v0 = get(); inp.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  inp.addEventListener('pointermove', e => { if(dragging) push(v0 + (e.clientX - x0)*(max - min)/420); });
+  inp.addEventListener('pointerup', e => { dragging = false; try{ inp.releasePointerCapture(e.pointerId); }catch(_){} });
+  return { inp, sl };
+}
+
+const KINDS = [['Doors', 'door'], ['Drawers', 'drawers'], ['Open', 'open'], ['Litter bay', 'litter'],
+               ['Records', 'record'], ['Hanging', 'hang'], ['Files', 'file']];
+
+function buildPanel(){
+  const panel = document.getElementById('panel');
+  panel.innerHTML = '';
+
+  /* ── what the page read ──────────────────────────────────────── */
+  const sr = sect('Read');
+  const q = el('p', 'hint');
+  q.style.color = 'var(--t1)'; q.style.margin = '0 0 6px'; q.style.fontSize = '12px';
+  q.textContent = '\u201c' + (S.q || 'nothing asked \u2014 a cabinet, then') + '\u201d';
+  sr.appendChild(q);
+  const read = el('p', 'hint');
+  read.textContent = S.label + ', ' + S.cols + ' bay' + (S.cols === 1 ? '' : 's') +
+    (S.rows > 1 ? ' over ' + S.rows + ' rows' : '') +
+    (S.read.length ? ' \u2014 ' + S.read.join('; ') : '') + '.';
+  sr.appendChild(read);
+  if(S.dropped.length){ const d = el('p', 'hint'); d.textContent = S.dropped.join('; ') + '.'; sr.appendChild(d); }
+  if(S.catIn) { const c = el('p', 'hint'); c.textContent = 'The entry goes through the ' + (S.catIn === 'side' ? 'end panel, so the doors stay blank' : 'door of that bay') + '.'; sr.appendChild(c); }
+
+  /* ── size ────────────────────────────────────────────────────── */
+  const s1 = sect('Size');
+  numSlider(s1, 'Width',  () => S.W, v => S.W = v, 300, 3000, 5);
+  numSlider(s1, 'Height', () => S.H, v => S.H = v, 200, 2400, 5);
+  numSlider(s1, 'Depth',  () => S.D, v => S.D = v, 150, 800, 5);
+
+  /* ── layout ──────────────────────────────────────────────────── */
+  const s2 = sect('Layout');
+  numSlider(s2, 'Bays',   () => S.cols, v => setCols(v), 1, 12, 1, '');
+  numSlider(s2, 'Rows',   () => S.rows, v => setRows(v), 1, 8, 1, '');
+  for(let r = S.rows - 1; r >= 0; r--){
+    for(let c = 0; c < S.cols; c++){
+      const cell = S.cells[r][c];
+      const b = el('div', 'bay');
+      b.appendChild(el('span', 'ix', (S.rows > 1 ? (r + 1) + '.' : '') + (c + 1)));
+      const sel = el('select');
+      for(const [label, val] of KINDS){
+        const o = el('option', null, label); o.value = val;
+        if(cell.kind === val) o.selected = true;
+        sel.appendChild(o);
+      }
+      sel.addEventListener('change', () => {
+        cell.kind = sel.value;
+        if(cell.kind === 'drawers' || cell.kind === 'file') cell.n = cell.n || 3;
+        if(cell.kind === 'litter') S.litterCol = c;
+        else if(S.litterCol === c) delete S.litterCol;
+        if(S.litterCol !== undefined) S.catIn = (S.litterCol === 0 || S.litterCol === S.cols - 1) ? 'side' : 'door';
+        resolve(); buildPanel(); refresh();
+      });
+      b.appendChild(sel);
+      if(cell.kind === 'drawers' || cell.kind === 'file'){
+        const n = el('input', 'num'); n.type = 'number'; n.value = cell.n || 3; n.min = 1; n.max = 8;
+        n.style.flex = '0 0 34px';
+        n.addEventListener('change', () => { cell.n = clamp(parseInt(n.value, 10) || 1, 1, 8); resolve(); refresh(); });
+        b.appendChild(n);
+      } else {
+        b.appendChild(el('span', 'bw', Math.round(D.G.bayW) + ''));
+      }
+      s2.appendChild(b);
+    }
+  }
+
+  /* ── how it goes together ────────────────────────────────────── */
+  const s3 = sect('Build');
+  const addRow = (label, opts, get, set) => {
+    const apply = v => { set(v); resolve(); buildPanel(); refresh(); };
+    if(opts.length > 3){
+      const l = el('div', 'row');
+      l.appendChild(el('label', null, label));
+      s3.appendChild(l);
+      const r = el('div', 'row');
+      segment(r, opts, get, apply);
+      s3.appendChild(r);
+      return;
+    }
+    const r = el('div', 'row');
+    r.appendChild(el('label', null, label));
+    segment(r, opts, get, apply);
+    s3.appendChild(r);
+  };
+  addRow('Base',   [['Plinth', 'plinth'], ['Legs', 'legs'], ['Floor', 'floor'], ['Wall', 'wall']], () => S.base, v => S.base = v);
+  addRow('Joint',  [['Dado', 'dado'], ['Dowel', 'dowel']], () => S.construction, v => S.construction = v);
+  addRow('Runner', [['Under', 'under'], ['Ball', 'ball']], () => S.slides, v => S.slides = v);
+  addRow('Back',   [['6 mm', 'full'], ['None', 'none']], () => S.back, v => S.back = v);
+  addRow('Pull',   [['Bar', 'bar'], ['Edge', 'edge'], ['None', 'none']], () => S.pull, v => S.pull = v);
+  if(S.pull === 'bar') numSlider(s3, 'Centres', () => S.ctc, v => S.ctc = v, 64, 480, 16);
+  const r2 = el('div', 'grid2');
+  button(r2, 'Pin holes', () => { S.adj = !S.adj; resolve(); buildPanel(); refresh(); }, S.adj);
+  button(r2, 'Vents', () => { S.vent = !S.vent; resolve(); buildPanel(); refresh(); }, S.vent);
+  button(r2, 'Grommet', () => { S.cable = !S.cable; resolve(); buildPanel(); refresh(); }, S.cable);
+  s3.appendChild(r2);
+
+  /* ── view ────────────────────────────────────────────────────── */
+  const s4 = sect('View');
+  const vr = el('div', 'row');
+  segment(vr, [['Iso', 'iso'], ['Front', 'front'], ['Plan', 'plan'], ['Nest', 'nest']], () => VIEW, v => setView(v));
+  s4.appendChild(vr);
+  numSlider(s4, 'Explode', () => EXPLODE*100, v => { EXPLODE = v/100; }, 0, 100, 1, '%');
+  const fr = el('div', 'grid2');
+  button(fr, 'Fronts', () => { SHOWFACE = !SHOWFACE; resolve(); buildPanel(); refresh(); }, SHOWFACE);
+  button(fr, 'Reset view', () => { CAM.yaw = -37*Math.PI/180; CAM.pitch = 22*Math.PI/180; CAM.zoom = 1; CAM.panx = CAM.pany = 0; NESTZ = 1; NESTPX = NESTPY = 0; refresh(); });
+  s4.appendChild(fr);
+
+  sect('Checks', 'sect-checks');
+  sect('Cut list', 'sect-parts');
+  sect('Hardware', 'sect-hw');
+  sect('Sheets', 'sect-sheets');
+
+  /* ── out ─────────────────────────────────────────────────────── */
+  const s9 = sect('Out');
+  const g1 = el('div', 'gridw');
+  button(g1, 'Cut list', exportCutCSV);
+  button(g1, 'Hardware', exportHWCSV);
+  button(g1, 'DXF', exportDXF);
+  button(g1, 'G-code', exportNC);
+  button(g1, 'Drawing', exportDrawing);
+  button(g1, 'Traveller', exportTraveller);
+  button(g1, 'JSON', exportJSON);
+  button(g1, 'PNG', exportPNG);
+  s9.appendChild(g1);
+  const g2 = el('div', 'gridw');
+  g2.style.marginTop = '4px';
+  button(g2, 'The whole packet', exportPacket);
+  s9.appendChild(g2);
+  s9.appendChild(el('p', 'hint', 'DXF is R12, one block per sheet, with the bores on their own layers: OUTLINE, POCKET, DRILL5, DRILL8, DRILL35, TEXT. G-code is one file per sheet, drilling first, then pockets and grooves, then the profile in ' + Math.ceil((T + ONION)/PASS_Z) + ' passes with a ' + ONION.toFixed(1) + ' mm skin left under every part. The traveller is the order to do it in.'));
+}
+
+function setCols(n){
+  n = clamp(n, 1, 12);
+  for(const row of S.cells){
+    while(row.length > n) row.pop();
+    while(row.length < n) row.push({ kind:row[row.length-1] ? row[row.length-1].kind : 'open', n:row[row.length-1] ? row[row.length-1].n : 0, shelves:0 });
+  }
+  S.cols = n;
+  if(S.litterCol !== undefined && S.litterCol >= n) delete S.litterCol;
+  resolve(); buildPanel();
+}
+function setRows(n){
+  n = clamp(n, 1, 8);
+  while(S.cells.length > n) S.cells.pop();
+  while(S.cells.length < n) S.cells.push(S.cells[S.cells.length-1].map(c => ({ kind:'open', n:0, shelves:0 })));
+  S.rows = n;
+  resolve(); buildPanel();
+}
+function setView(v){
+  VIEW = v;
+  cvs.classList.toggle('off', v === 'nest');
+  if(v === 'front'){ CAM.yaw = 0; CAM.pitch = 0; }
+  else if(v === 'plan'){ CAM.yaw = 0; CAM.pitch = Math.PI/2 - 0.001; }
+  else if(v === 'iso'){ CAM.yaw = -37*Math.PI/180; CAM.pitch = 22*Math.PI/180; }
+  refresh();
+}
+
+/* ── the readouts ─────────────────────────────────────────────────── */
+function table(rows, head){
+  let s = '<table class="sched"><thead><tr>';
+  for(const h of head) s += '<th' + (h[1] ? ' class="n"' : '') + '>' + esc(h[0]) + '</th>';
+  s += '</tr></thead><tbody>';
+  for(const r of rows){
+    s += '<tr>';
+    r.forEach((c, i) => { s += '<td' + (head[i] && head[i][1] ? ' class="n"' : '') + '>' + esc(c) + '</td>'; });
+    s += '</tr>';
+  }
+  return s + '</tbody></table>';
+}
+function refresh(){
+  const G = D.G;
+  /* the bar */
+  const opts = document.getElementById('opts');
+  const grp = (label, val) => '<span class="ogrp"><label>' + label + '</label><output>' + esc(val) + '</output></span>';
+  opts.innerHTML = '<span class="tname">' + esc(S.label) + '</span>' +
+    grp('W', Math.round(S.W) + ' \u00b7 ' + mm2in(S.W) + '"') +
+    grp('H', Math.round(S.H) + ' \u00b7 ' + mm2in(S.H) + '"') +
+    grp('D', Math.round(S.D) + (G.faces.length ? ' +' + FACE_T : '') + ' \u00b7 ' + mm2in(S.D) + '"') +
+    grp('Bay', Math.round(G.bayW)) +
+    grp('Runner', G.drawers.length ? G.slide + ' mm' : '\u2014') +
+    grp('Mass', Math.round(G.kg) + ' kg') +
+    grp('Stock', '$' + (D.cost.sheet + D.cost.hw).toFixed(0));
+  /* the strip */
+  document.getElementById('st-size').textContent = Math.round(S.W) + ' \u00d7 ' + Math.round(S.H) + ' \u00d7 ' + Math.round(S.D);
+  document.getElementById('st-bays').textContent = S.cols + (S.rows > 1 ? '\u00d7' + S.rows : '');
+  document.getElementById('st-parts').textContent = sum(D.parts.map(p => p.qty)) + ' / ' + D.parts.length + ' kinds';
+  document.getElementById('st-sheets').textContent = D.sheets.length;
+  document.getElementById('st-run').textContent = (D.run.mins < 60 ? Math.round(D.run.mins) + ' min' : (D.run.mins/60).toFixed(1) + ' h');
+  /* checks */
+  const ck = document.getElementById('sect-checks');
+  if(ck){
+    let h = '<h2>Checks</h2>';
+    if(!D.warn.length && !S.notes.length)
+      h += '<p class="warn ok">Every figure is inside its limit: bay span under ' + SPAN_MAX + ', every part inside a 2440 \u00d7 1220 sheet, every hole on the 32 mm grid at 37 from the front edge.</p>';
+    for(const w of D.warn) h += '<p class="warn">' + esc(w) + '</p>';
+    for(const n of S.notes) h += '<p class="warn">' + esc(n) + '</p>';
+    ck.innerHTML = h;
+  }
+  /* cut list */
+  const sp = document.getElementById('sect-parts');
+  if(sp){
+    const rows = D.parts.map(p => [p.id, p.name, p.qty, Math.round(p.cutL) + '\u00d7' + Math.round(p.cutW),
+      p.mat, p.ops.length ? String(p.ops.filter(o => o.t === 'bore').length) : '\u2014']);
+    sp.innerHTML = '<h2>Cut list</h2>' + table(rows, [['#'], ['Part'], ['Qty', 1], ['Size mm', 1], ['St', 1], ['Bores', 1]]) +
+      '<p class="hint">Sizes are cut sizes: a banded edge is taken off at ' + BAND_T.toFixed(1) +
+      ' mm so the finished panel lands on the figure in the drawing. ' + fmt(sum(D.parts.map(p => p.bandM)), 1) + ' m of band on exposed edges.</p>';
+  }
+  /* hardware */
+  const sh = document.getElementById('sect-hw');
+  if(sh){
+    const rows = D.hw.map(h => [h.pn === '-' ? h.item : h.pn, h.item, h.qty + (h.unit !== 'ea' ? ' ' + h.unit : ''), '$' + h.cost.toFixed(2)]);
+    sh.innerHTML = '<h2>Hardware pull</h2>' + table(rows, [['Part no'], ['Item'], ['Qty', 1], ['Cost', 1]]) +
+      '<p class="hint">Counted off the bores, not estimated: one hinge for every 35 mm cup, one plate for every hinge, one confirmat for every 7 mm clearance hole, four pins for every shelf that moves. Prices are a trade guess, to size the job.</p>';
+  }
+  /* sheets */
+  const ss = document.getElementById('sect-sheets');
+  if(ss){
+    const byMat = {};
+    for(const s of D.sheets) byMat[s.mat] = (byMat[s.mat] || 0) + 1;
+    const rows = Object.keys(byMat).map(m => [m + ' mm ply', byMat[m], fmt(sum(D.nest[m].map(s => s.used))/D.nest[m].length*100, 0) + '%']);
+    ss.innerHTML = '<h2>Sheets</h2>' + table(rows, [['Stock'], ['Sheets', 1], ['Used', 1]]) +
+      '<p class="hint">' + Math.round(D.run.cut/1000) + ' m of profile, ' + D.run.holes + ' holes, ' +
+      Math.round(D.run.pock/1000) + ' m of groove and pocket. About ' +
+      (D.run.mins < 60 ? Math.round(D.run.mins) + ' minutes' : (D.run.mins/60).toFixed(1) + ' hours') +
+      ' on the table at ' + FEED + ' mm/min, not counting rapids or loading. Material $' + D.cost.sheet.toFixed(0) +
+      ', hardware $' + D.cost.hw.toFixed(0) + '.</p>';
+  }
+  document.getElementById('hint').textContent = VIEW === 'nest'
+    ? 'Drag to pan the sheets, scroll to zoom. Every hole is drawn where the machine will put it.'
+    : 'Drag to turn. Scroll to zoom. Shift-drag to pan.';
+  draw(); overlay(); rulers();
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   9 · OUT
+   The point of the whole page. A part on a sheet has a position and
+   an angle, and every hole in it has a position in sheet coordinates
+   that follows from those two. Once that map exists, the DXF and the
+   G-code are the same information written twice for two different
+   readers.
+   ══════════════════════════════════════════════════════════════════ */
+const mapPt = (it, x, y) => it.rot ? [it.x + (it.it.p.cutW - y), it.y + x] : [it.x + x, it.y + y];
+const stamp = () => {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+};
+const slug = () => (S.label + '-' + Math.round(S.W) + 'x' + Math.round(S.H) + 'x' + Math.round(S.D))
+  .toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+function cutCSV(){
+  let s = 'id,part,qty,cut length mm,cut width mm,finished length mm,finished width mm,stock mm,grain,banded edges,band m,bores,notes\n';
+  for(const p of D.parts){
+    const be = [p.band.L1 ? 'long 1' : '', p.band.L2 ? 'long 2' : '', p.band.E1 ? 'end 1' : '', p.band.E2 ? 'end 2' : ''].filter(Boolean).join(' + ');
+    s += [p.id, '"' + p.name + '"', p.qty, fmt(p.cutL), fmt(p.cutW), fmt(p.L), fmt(p.W), p.mat,
+          p.grain, '"' + be + '"', fmt(p.bandM, 2), p.ops.filter(o => o.t === 'bore').length,
+          '"' + (p.note || '') + '"'].join(',') + '\n';
+  }
+  s += '\n"' + S.label + '","' + S.q.replace(/"/g, "'") + '"\n';
+  s += '"overall",' + Math.round(S.W) + ',' + Math.round(S.H) + ',' + Math.round(S.D + (D.G.faces.length ? FACE_T : 0)) + '\n';
+  return s;
+}
+function exportCutCSV(){
+  download(slug() + '-cutlist-' + stamp() + '.csv', new Blob([cutCSV()], { type:'text/csv' }));
+  say('cut list out');
+}
+function hwCSV(){
+  let s = 'part number,item,qty,unit,where,unit cost,cost\n';
+  for(const h of D.hw)
+    s += [h.pn, '"' + h.item + '"', h.qty, h.unit, '"' + h.where + '"', h.each.toFixed(3), h.cost.toFixed(2)].join(',') + '\n';
+  const sheets = {};
+  for(const sh of D.sheets) sheets[sh.mat] = (sheets[sh.mat] || 0) + 1;
+  for(const m of Object.keys(sheets)){
+    const k = m === '18' ? 'sheet' : m === '15' ? 'sheet15' : 'sheet6';
+    s += [HW[k].pn, '"' + HW[k].name + '"', sheets[m], 'sheet', '"nested"', HW[k].each.toFixed(2), (sheets[m]*HW[k].each).toFixed(2)].join(',') + '\n';
+  }
+  s += ',,,,,total,' + (D.cost.hw + D.cost.sheet).toFixed(2) + '\n';
+  return s;
+}
+function exportHWCSV(){
+  download(slug() + '-hardware-' + stamp() + '.csv', new Blob([hwCSV()], { type:'text/csv' }));
+  say('hardware pull out');
+}
+
+/* ── DXF, R12, because every machine reads R12 ───────────────────── */
+const LAYERS = [['OUTLINE', 7], ['CUTOUT', 1], ['POCKET', 3], ['GROOVE', 4],
+                ['DRILL5', 5], ['DRILL7', 6], ['DRILL8', 2], ['DRILL35', 1], ['TEXT', 8]];
+function dxfFor(sheet, idx){
+  const g = (code, val) => code + '\n' + val + '\n';
+  let s = g(0, 'SECTION') + g(2, 'HEADER') +
+    g(9, '$EXTMIN') + g(10, '0.0') + g(20, '0.0') +
+    g(9, '$EXTMAX') + g(10, fmt(SHEET_L, 1)) + g(20, fmt(SHEET_W, 1)) +
+    g(9, '$INSUNITS') + g(70, '4') + g(0, 'ENDSEC');
+  s += g(0, 'SECTION') + g(2, 'TABLES') + g(0, 'TABLE') + g(2, 'LAYER') + g(70, LAYERS.length);
+  for(const [n, c] of LAYERS) s += g(0, 'LAYER') + g(2, n) + g(70, '0') + g(62, c) + g(6, 'CONTINUOUS');
+  s += g(0, 'ENDTAB') + g(0, 'ENDSEC') + g(0, 'SECTION') + g(2, 'ENTITIES');
+  const line = (layer, x1, y1, x2, y2) => g(0, 'LINE') + g(8, layer) +
+    g(10, fmt(x1, 3)) + g(20, fmt(y1, 3)) + g(30, '0.0') + g(11, fmt(x2, 3)) + g(21, fmt(y2, 3)) + g(31, '0.0');
+  const circle = (layer, x, y, r) => g(0, 'CIRCLE') + g(8, layer) +
+    g(10, fmt(x, 3)) + g(20, fmt(y, 3)) + g(30, '0.0') + g(40, fmt(r, 3));
+  const text = (layer, x, y, h, t) => g(0, 'TEXT') + g(8, layer) +
+    g(10, fmt(x, 3)) + g(20, fmt(y, 3)) + g(30, '0.0') + g(40, fmt(h, 2)) + g(1, t);
+  const rect = (layer, x0, y0, x1, y1) => line(layer, x0, y0, x1, y0) + line(layer, x1, y0, x1, y1) +
+    line(layer, x1, y1, x0, y1) + line(layer, x0, y1, x0, y0);
+
+  s += rect('TEXT', 0, 0, SHEET_L, SHEET_W);
+  s += text('TEXT', 14, SHEET_W - 22, 14, S.label + ' / sheet ' + (idx + 1) + ' / ' + sheet.mat + ' mm');
+  for(const it of sheet.items){
+    const p = it.it.p;
+    const C = (x, y) => mapPt(it, x, y);
+    s += rect('OUTLINE', it.x, it.y, it.x + it.L, it.y + it.W);
+    s += text('TEXT', it.x + 6, it.y + 6, 9, p.id + (p.qty > 1 ? '.' + it.it.inst : '') + ' ' + p.name);
+    for(const o of p.ops){
+      if(o.t === 'bore'){
+        const [x, y] = C(o.x, o.y);
+        const lay = o.d === PIN_D ? 'DRILL5' : o.d === CONF_CLR ? 'DRILL7' : o.d === DOWEL_D ? 'DRILL8' :
+                    o.d === CUP_D ? 'DRILL35' : o.d >= 50 ? 'CUTOUT' : 'DRILL5';
+        s += circle(lay, x, y, o.d/2);
+      } else if(o.t === 'groove'){
+        const [x1, y1] = C(o.x0, o.y0), [x2, y2] = C(o.x1, o.y1);
+        const dx = x2 - x1, dy = y2 - y1, n = Math.hypot(dx, dy) || 1;
+        const px = -dy/n*o.w/2, py = dx/n*o.w/2;
+        s += line('GROOVE', x1 + px, y1 + py, x2 + px, y2 + py) + line('GROOVE', x1 - px, y1 - py, x2 - px, y2 - py);
+      } else if(o.t === 'pocket'){
+        const [x1, y1] = C(Math.min(o.x0, o.x1), Math.min(o.y0, o.y1));
+        const [x2, y2] = C(Math.max(o.x0, o.x1), Math.max(o.y0, o.y1));
+        s += rect('POCKET', Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2));
+      } else if(o.t === 'cutout'){
+        const [x1, y1] = C(o.x0, o.y0), [x2, y2] = C(o.x1, o.y1);
+        const ax = Math.min(x1, x2), ay = Math.min(y1, y2), bx = Math.max(x1, x2), by = Math.max(y1, y2);
+        const r = Math.min(o.r || 0, (bx - ax)/2, (by - ay)/2);
+        /* a rounded rectangle as segments: R12 and every reader of it */
+        const pts = [];
+        const corner = (cx, cy, a0) => { for(let i = 0; i <= 8; i++){ const a = a0 + i*Math.PI/16; pts.push([cx + r*Math.cos(a), cy + r*Math.sin(a)]); } };
+        pts.push([ax + r, ay]); pts.push([bx - r, ay]); corner(bx - r, ay + r, -Math.PI/2);
+        pts.push([bx, by - r]); corner(bx - r, by - r, 0);
+        pts.push([ax + r, by]); corner(ax + r, by - r, Math.PI/2);
+        pts.push([ax, ay + r]); corner(ax + r, ay + r, Math.PI);
+        for(let i = 0; i < pts.length - 1; i++) s += line('CUTOUT', pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1]);
+      }
+    }
+  }
+  return s + g(0, 'ENDSEC') + g(0, 'EOF');
+}
+function exportDXF(){
+  D.sheets.forEach((sh, i) => {
+    download(slug() + '-sheet' + (i + 1) + '-' + sh.mat + 'mm-' + stamp() + '.dxf',
+             new Blob([dxfFor(sh, i)], { type:'application/dxf' }));
+  });
+  say(D.sheets.length + ' DXF out');
+}
+
+/* ── G-code ───────────────────────────────────────────────────────
+   Drilling first with the sheet still whole and flat, then the
+   grooves and pockets, then the profile last with a skin left under
+   every part so nothing lifts into the cutter. Tool changes stop the
+   spindle and wait, because the shop this is written for changes
+   tools by hand. */
+function ncFor(sheet, idx){
+  const t = parseFloat(sheet.mat);
+  const L = [];
+  const o = s => L.push(s);
+  const f3 = v => v.toFixed(3);
+  o('(' + S.label + ' / ' + S.q.replace(/[()]/g, '') + ')');
+  o('(sheet ' + (idx + 1) + ' of ' + D.sheets.length + ', ' + sheet.mat + ' mm, ' + SHEET_L + ' x ' + SHEET_W + ')');
+  o('(origin at the lower left corner of the sheet, top of stock Z0)');
+  o('(cutter ' + BIT_D + ' mm compression spiral, ' + BIT_RPM + ' rpm, ' + FEED + ' mm/min, ' + PASS_Z + ' mm per pass)');
+  o('(onion skin ' + ONION.toFixed(2) + ' mm: part stays in the sheet until it is cut free by hand)');
+  o('G21 G90 G17 G40 G49');
+  o('G0 Z' + f3(SAFE_Z));
+
+  /* 1 · the bores, grouped by diameter so the drill changes once */
+  const dia = new Map();
+  for(const it of sheet.items) for(const op of it.it.p.ops) if(op.t === 'bore'){
+    const [x, y] = mapPt(it, op.x, op.y);
+    if(!dia.has(op.d)) dia.set(op.d, []);
+    dia.get(op.d).push([x, y, op.z, op.face]);
+  }
+  const order = [...dia.keys()].sort((a, b) => a - b);
+  for(const d of order){
+    const holes = dia.get(d).filter(h => h[3] !== 'B');
+    if(!holes.length) continue;
+    o('');
+    o('(' + holes.length + ' holes, ' + fmt(d, 1) + ' mm)');
+    o('M5');
+    o('M6 T' + (d === PIN_D ? 1 : d === CONF_CLR ? 2 : d === DOWEL_D ? 3 : d === CUP_D ? 4 : 5) +
+      ' (fit the ' + fmt(d, 1) + ' mm bit, then cycle start)');
+    o('M3 S' + (d >= 30 ? 2500 : 6000));
+    for(const [x, y, z] of holes){
+      const depth = Math.min(z, t - 0.5) === z ? z : Math.min(z, t + 1);
+      o('G0 X' + f3(x) + ' Y' + f3(y));
+      o('G1 Z' + f3(-depth) + ' F' + PLUNGE);
+      o('G0 Z' + f3(SAFE_Z));
+    }
+  }
+
+  /* 2 · grooves and pockets, with the big cutter back in */
+  o('');
+  o('M5');
+  o('M6 T6 (fit the ' + BIT_D + ' mm cutter, then cycle start)');
+  o('M3 S' + BIT_RPM);
+  let secondFace = 0;
+  for(const it of sheet.items) for(const op of it.it.p.ops){
+    if(op.face === 'B'){ secondFace++; continue; }
+    if(op.t === 'groove'){
+      const [x1, y1] = mapPt(it, op.x0, op.y0), [x2, y2] = mapPt(it, op.x1, op.y1);
+      const passes = Math.ceil(op.z/PASS_Z);
+      /* a groove wider than the cutter is walked in two lines */
+      const dx = x2 - x1, dy = y2 - y1, n = Math.hypot(dx, dy) || 1;
+      const off = Math.max(0, (op.w - BIT_D)/2);
+      const px = -dy/n*off, py = dx/n*off;
+      o('(groove ' + fmt(op.w, 1) + ' x ' + fmt(op.z, 1) + ' deep, part ' + it.it.p.id + ')');
+      for(let i = 1; i <= passes; i++){
+        const z = -Math.min(op.z, i*PASS_Z);
+        o('G0 X' + f3(x1 + px) + ' Y' + f3(y1 + py));
+        o('G1 Z' + f3(z) + ' F' + PLUNGE);
+        o('G1 X' + f3(x2 + px) + ' Y' + f3(y2 + py) + ' F' + FEED);
+        if(off > 0.01){
+          o('G1 X' + f3(x2 - px) + ' Y' + f3(y2 - py));
+          o('G1 X' + f3(x1 - px) + ' Y' + f3(y1 - py));
+        }
+        o('G0 Z' + f3(SAFE_Z));
+      }
+    } else if(op.t === 'pocket'){
+      const a = mapPt(it, Math.min(op.x0, op.x1), Math.min(op.y0, op.y1));
+      const b = mapPt(it, Math.max(op.x0, op.x1), Math.max(op.y0, op.y1));
+      const x0 = Math.min(a[0], b[0]) + BIT_D/2, y0 = Math.min(a[1], b[1]) + BIT_D/2;
+      const x1 = Math.max(a[0], b[0]) - BIT_D/2, y1 = Math.max(a[1], b[1]) - BIT_D/2;
+      const depth = Math.min(op.z, t + 1);
+      const passes = Math.ceil(depth/PASS_Z);
+      o('(pocket ' + fmt(depth, 1) + ' deep, part ' + it.it.p.id + ')');
+      for(let i = 1; i <= passes; i++){
+        const z = -Math.min(depth, i*PASS_Z);
+        o('G0 X' + f3(Math.min(x0, x1)) + ' Y' + f3(Math.min(y0, y1)));
+        o('G1 Z' + f3(z) + ' F' + PLUNGE);
+        if(x1 > x0 && y1 > y0){
+          /* walk it out in laps, 60% of the cutter a lap */
+          const step = BIT_D*0.6;
+          let ax = x0, ay = y0, bx = x1, by = y1;
+          while(ax <= bx && ay <= by){
+            o('G1 X' + f3(bx) + ' Y' + f3(ay) + ' F' + FEED);
+            o('G1 X' + f3(bx) + ' Y' + f3(by));
+            o('G1 X' + f3(ax) + ' Y' + f3(by));
+            o('G1 X' + f3(ax) + ' Y' + f3(ay));
+            ax += step; ay += step; bx -= step; by -= step;
+            if(bx - ax < step*0.5 || by - ay < step*0.5) break;
+            o('G1 X' + f3(ax) + ' Y' + f3(ay));
+          }
+        } else {
+          o('G1 X' + f3(Math.max(x0, x1)) + ' Y' + f3(Math.max(y0, y1)) + ' F' + FEED);
+        }
+        o('G0 Z' + f3(SAFE_Z));
+      }
+    } else if(op.t === 'cutout'){
+      const a = mapPt(it, op.x0, op.y0), b = mapPt(it, op.x1, op.y1);
+      const ax = Math.min(a[0], b[0]) + BIT_D/2, ay = Math.min(a[1], b[1]) + BIT_D/2;
+      const bx = Math.max(a[0], b[0]) - BIT_D/2, by = Math.max(a[1], b[1]) - BIT_D/2;
+      const r = Math.max(0, Math.min((op.r || 0) - BIT_D/2, (bx - ax)/2, (by - ay)/2));
+      const depth = t + 0.6;
+      const passes = Math.ceil(depth/PASS_Z);
+      o('(cutout, through, part ' + it.it.p.id + ')');
+      for(let i = 1; i <= passes; i++){
+        const z = -Math.min(depth, i*PASS_Z);
+        o('G0 X' + f3(ax + r) + ' Y' + f3(ay));
+        o('G1 Z' + f3(z) + ' F' + PLUNGE);
+        o('G1 X' + f3(bx - r) + ' Y' + f3(ay) + ' F' + FEED);
+        if(r > 0.01) o('G2 X' + f3(bx) + ' Y' + f3(ay + r) + ' I0 J' + f3(r));
+        o('G1 X' + f3(bx) + ' Y' + f3(by - r));
+        if(r > 0.01) o('G2 X' + f3(bx - r) + ' Y' + f3(by) + ' I' + f3(-r) + ' J0');
+        o('G1 X' + f3(ax + r) + ' Y' + f3(by));
+        if(r > 0.01) o('G2 X' + f3(ax) + ' Y' + f3(by - r) + ' I0 J' + f3(-r));
+        o('G1 X' + f3(ax) + ' Y' + f3(ay + r));
+        if(r > 0.01) o('G2 X' + f3(ax + r) + ' Y' + f3(ay) + ' I' + f3(r) + ' J0');
+        o('G0 Z' + f3(SAFE_Z));
+      }
+    }
+  }
+
+  if(secondFace){
+    o('');
+    o('(' + secondFace + ' operations are on the back face of a front and are NOT in this file:');
+    o(' the finger pull rebate is run at the bench after the part is free)');
+  }
+
+  /* 3 · the profile, climb, outside the line, skin left under */
+  o('');
+  o('(profile: ' + sheet.items.length + ' parts, cutter outside the line, ' + ONION.toFixed(2) + ' mm skin)');
+  const depth = t - ONION;
+  const passes = Math.ceil(depth/PASS_Z);
+  for(const it of sheet.items){
+    const r = BIT_D/2;
+    const x0 = it.x - r, y0 = it.y - r, x1 = it.x + it.L + r, y1 = it.y + it.W + r;
+    o('(part ' + it.it.p.id + (it.it.p.qty > 1 ? '.' + it.it.inst : '') + ' ' + it.it.p.name + ')');
+    for(let i = 1; i <= passes; i++){
+      const z = -Math.min(depth, i*PASS_Z);
+      o('G0 X' + f3(x0) + ' Y' + f3(y0));
+      o('G1 Z' + f3(z) + ' F' + PLUNGE);
+      o('G1 X' + f3(x0) + ' Y' + f3(y1) + ' F' + FEED);
+      o('G1 X' + f3(x1) + ' Y' + f3(y1));
+      o('G1 X' + f3(x1) + ' Y' + f3(y0));
+      o('G1 X' + f3(x0) + ' Y' + f3(y0));
+      o('G0 Z' + f3(SAFE_Z));
+    }
+  }
+  o('');
+  o('M5');
+  o('G0 X0 Y0');
+  o('M30');
+  return L.join('\n') + '\n';
+}
+function exportNC(){
+  D.sheets.forEach((sh, i) => {
+    download(slug() + '-sheet' + (i + 1) + '-' + sh.mat + 'mm-' + stamp() + '.nc',
+             new Blob([ncFor(sh, i)], { type:'text/plain' }));
+  });
+  say(D.sheets.length + ' G-code file' + (D.sheets.length === 1 ? '' : 's') + ' out');
+}
+
+/* ── the drawing ──────────────────────────────────────────────────
+   One sheet: the elevation, the plan with the doors swung, the
+   figures, and a title block that says what the ask was. A4 at
+   4 px/mm, which prints at A3 without anybody thinking about it. */
+function drawingSVG(){
+  const G = D.G, PW = 1680, PH = 1188, M = 48;
+  const ink = '#000', soft = 'rgba(0,0,0,.45)', faint = 'rgba(0,0,0,.18)';
+  let s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + PW + '" height="' + PH + '" viewBox="0 0 ' + PW + ' ' + PH + '" font-family="Helvetica Neue,Helvetica,Arial">';
+  s += '<rect width="' + PW + '" height="' + PH + '" fill="#fff"/>';
+  const box = (x, y, w, h, st, fill, extra) => '<rect x="' + fmt(x, 1) + '" y="' + fmt(y, 1) + '" width="' + fmt(w, 1) +
+    '" height="' + fmt(h, 1) + '" fill="' + (fill || 'none') + '" stroke="' + (st || ink) + '" stroke-width="1"' + (extra || '') + '/>';
+  const txt = (x, y, t, size, fill, extra) => '<text x="' + fmt(x, 1) + '" y="' + fmt(y, 1) + '" font-size="' + (size || 11) +
+    '" fill="' + (fill || ink) + '"' + (extra || '') + '>' + esc(t) + '</text>';
+
+  /* two cells, elevation over plan on the left, schedule right */
+  const colW = PW*0.60, cx0 = M, cy0 = M;
+  const evH = PH*0.52, plH = PH*0.30;
+  const k = Math.min((colW - 2*M)/S.W, (evH - 70)/S.H);
+  const EX = x => cx0 + 30 + x*k, EZ = z => cy0 + 30 + (S.H - z)*k;
+
+  /* ELEVATION */
+  s += txt(cx0, cy0 + 12, 'FRONT ELEVATION  1:' + Math.round(1/k*10)/10, 10, soft, ' letter-spacing="3"');
+  s += box(EX(0), EZ(S.H), S.W*k, S.H*k, ink);
+  /* the carcass behind the fronts */
+  s += box(EX(T), EZ(S.H - T), (S.W - 2*T)*k, (S.H - G.bh - 2*T)*k, faint);
+  for(let c = 1; c < S.cols; c++)
+    s += '<line x1="' + fmt(EX(G.colX[c][0] - T), 1) + '" y1="' + fmt(EZ(S.H - T), 1) + '" x2="' + fmt(EX(G.colX[c][0] - T), 1) +
+         '" y2="' + fmt(EZ(G.bh + T), 1) + '" stroke="' + faint + '" stroke-width="' + fmt(T*k, 1) + '"/>';
+  for(let r = 1; r < S.rows; r++)
+    s += '<line x1="' + fmt(EX(T), 1) + '" y1="' + fmt(EZ(G.rowZ[r][0] - T/2), 1) + '" x2="' + fmt(EX(S.W - T), 1) +
+         '" y2="' + fmt(EZ(G.rowZ[r][0] - T/2), 1) + '" stroke="' + faint + '" stroke-width="' + fmt(T*k, 1) + '"/>';
+  if(G.bh > 0 && S.base === 'plinth')
+    s += box(EX(0), EZ(G.bh), S.W*k, G.bh*k, soft);
+  /* the fronts */
+  for(const f of G.faces){
+    s += box(EX(f.x0), EZ(f.z0 + f.h), f.w*k, f.h*k, ink, '#fff');
+    if(f.cat || (S.catIn === 'door' && f.kind === 'door' && S.cells[f.r][f.c].kind === 'litter'))
+      s += box(EX(f.x0 + f.w/2 - CAT_W/2), EZ(f.z0 + CAT_SILL + CAT_H), CAT_W*k, CAT_H*k, ink, 'none', ' rx="' + fmt(CAT_R*k, 1) + '"');
+    if(S.pull === 'bar'){
+      const pts = f.kind === 'door'
+        ? [[f.x0 + (f.hand === 'L' ? f.w - 50 : 50), f.z0 + f.h/2 - S.ctc/2], [f.x0 + (f.hand === 'L' ? f.w - 50 : 50), f.z0 + f.h/2 + S.ctc/2]]
+        : [[f.x0 + f.w/2 - S.ctc/2, f.z0 + f.h/2], [f.x0 + f.w/2 + S.ctc/2, f.z0 + f.h/2]];
+      s += '<line x1="' + fmt(EX(pts[0][0]), 1) + '" y1="' + fmt(EZ(pts[0][1]), 1) + '" x2="' + fmt(EX(pts[1][0]), 1) +
+           '" y2="' + fmt(EZ(pts[1][1]), 1) + '" stroke="' + ink + '" stroke-width="2.4" stroke-linecap="round"/>';
+      for(const p of pts) s += '<circle cx="' + fmt(EX(p[0]), 1) + '" cy="' + fmt(EZ(p[1]), 1) + '" r="2" fill="#fff" stroke="' + ink + '" stroke-width="0.8"/>';
+    }
+  }
+  /* figures */
+  const dim = (x1, y1, x2, y2, label, vert) => {
+    let d = '<g stroke="' + soft + '" fill="' + soft + '">';
+    d += '<line x1="' + fmt(x1, 1) + '" y1="' + fmt(y1, 1) + '" x2="' + fmt(x2, 1) + '" y2="' + fmt(y2, 1) + '" stroke-width="1"/>';
+    d += '</g>';
+    const mx = (x1 + x2)/2, my = (y1 + y2)/2;
+    d += txt(mx, my + (vert ? 0 : -5), label, 11, ink,
+             ' text-anchor="middle"' + (vert ? ' transform="rotate(-90 ' + fmt(mx, 1) + ' ' + fmt(my, 1) + ')" dy="-5"' : ''));
+    return d;
+  };
+  s += dim(EX(0), EZ(0) + 26, EX(S.W), EZ(0) + 26, Math.round(S.W) + ' \u00b7 ' + mm2in(S.W) + '"', false);
+  s += dim(EX(0) - 26, EZ(0), EX(0) - 26, EZ(S.H), Math.round(S.H) + ' \u00b7 ' + mm2in(S.H) + '"', true);
+  for(let c = 0; c < S.cols; c++)
+    s += dim(EX(G.colX[c][0]), EZ(0) + 10, EX(G.colX[c][1]), EZ(0) + 10, String(Math.round(G.bayW)), false);
+
+  /* PLAN */
+  const py0 = cy0 + evH;
+  const swing = Math.max(0, ...G.faces.filter(f => f.kind === 'door').map(f => f.w));
+  const kp = Math.min((colW - 2*M)/S.W, (plH - 46)/(S.D + FACE_T + swing + 20));
+  const PX = x => cx0 + 30 + x*kp, PY = y => py0 + 34 + (swing + 10)*kp + y*kp;
+  s += txt(cx0, py0 + 16, 'PLAN, SECTION THROUGH THE BAY', 10, soft, ' letter-spacing="3"');
+  s += box(PX(0), PY(-FACE_T), S.W*kp, FACE_T*kp, ink, '#fff');
+  s += box(PX(0), PY(0), T*kp, S.D*kp, ink, 'rgba(0,0,0,.10)');
+  s += box(PX(S.W - T), PY(0), T*kp, S.D*kp, ink, 'rgba(0,0,0,.10)');
+  for(let c = 1; c < S.cols; c++)
+    s += box(PX(G.colX[c][0] - T), PY(0), T*kp, G.Dclr*kp, ink, 'rgba(0,0,0,.10)');
+  if(S.back === 'full')
+    s += box(PX(T), PY(S.D - BACK_IN - BACK_GW), (S.W - 2*T)*kp, BACK_T*kp, ink, 'rgba(0,0,0,.25)');
+  /* the doors, swung */
+  for(const f of G.faces){
+    if(f.kind !== 'door') continue;
+    const hx = f.hand === 'L' ? f.x0 : f.x0 + f.w;
+    const dir = f.hand === 'L' ? 1 : -1;
+    s += '<path d="M' + fmt(PX(hx + dir*f.w), 1) + ' ' + fmt(PY(0), 1) + ' A' + fmt(f.w*kp, 1) + ' ' + fmt(f.w*kp, 1) +
+         ' 0 0 ' + (dir > 0 ? 0 : 1) + ' ' + fmt(PX(hx), 1) + ' ' + fmt(PY(-f.w), 1) +
+         '" fill="none" stroke="' + faint + '" stroke-width="1" stroke-dasharray="4 4"/>';
+    s += '<line x1="' + fmt(PX(hx), 1) + '" y1="' + fmt(PY(0), 1) + '" x2="' + fmt(PX(hx), 1) + '" y2="' + fmt(PY(-f.w), 1) +
+         '" stroke="' + soft + '" stroke-width="1.4"/>';
+  }
+  for(const p of D.parts){
+    const cut = p.ops.find(o => o.t === 'cutout');
+    if(!cut || p.name.indexOf('Side') !== 0) continue;
+    const xl = p.name === 'Side L' ? 0 : S.W - T;
+    s += box(PX(xl), PY(cut.y0), T*kp, (cut.y1 - cut.y0)*kp, ink, 'none', ' stroke-dasharray="4 3"');
+    s += txt(PX(xl) + T*kp/2, PY(cut.y0) - 5, 'ENTRY', 9, soft, ' text-anchor="middle"');
+  }
+  s += dim(PX(S.W) + 24, PY(0), PX(S.W) + 24, PY(S.D), Math.round(S.D) + ' \u00b7 ' + mm2in(S.D) + '"', true);
+
+  /* SCHEDULE */
+  const sx = cx0 + colW, sw = PW - colW - 2*M;
+  let y = cy0 + 12;
+  s += txt(sx, y, 'THE ASK', 10, soft, ' letter-spacing="3"'); y += 20;
+  s += txt(sx, y, '\u201c' + (S.q || 'a cabinet') + '\u201d', 15, ink); y += 26;
+  s += txt(sx, y, S.label + ', ' + S.cols + ' bay' + (S.cols === 1 ? '' : 's') + (S.rows > 1 ? ' over ' + S.rows + ' rows' : '') +
+           ', ' + S.base + ' base, ' + S.construction + ' joints.', 11, soft); y += 28;
+  s += '<line x1="' + sx + '" y1="' + y + '" x2="' + (sx + sw) + '" y2="' + y + '" stroke="' + faint + '"/>'; y += 18;
+  s += txt(sx, y, 'CUT LIST', 10, soft, ' letter-spacing="3"'); y += 16;
+  for(const p of D.parts){
+    if(y > PH - 180) { s += txt(sx, y, '\u2026 and ' + (D.parts.length - D.parts.indexOf(p)) + ' more, in the CSV', 10, soft); y += 14; break; }
+    s += txt(sx, y, p.id, 10, soft);
+    s += txt(sx + 26, y, p.name, 10, ink);
+    s += txt(sx + sw - 110, y, String(p.qty), 10, soft, ' text-anchor="end"');
+    s += txt(sx + sw, y, Math.round(p.cutL) + ' \u00d7 ' + Math.round(p.cutW) + ' \u00d7 ' + p.mat, 10, ink, ' text-anchor="end"');
+    y += 14;
+  }
+  y += 10;
+  s += '<line x1="' + sx + '" y1="' + y + '" x2="' + (sx + sw) + '" y2="' + y + '" stroke="' + faint + '"/>'; y += 18;
+  s += txt(sx, y, 'HARDWARE', 10, soft, ' letter-spacing="3"'); y += 16;
+  for(const h of D.hw){
+    if(y > PH - 90) break;
+    s += txt(sx, y, h.pn === '-' ? '\u2014' : h.pn, 10, soft);
+    s += txt(sx + 118, y, h.item, 10, ink);
+    s += txt(sx + sw, y, h.qty + (h.unit !== 'ea' ? ' ' + h.unit : ''), 10, ink, ' text-anchor="end"');
+    y += 14;
+  }
+
+  /* the nest, in thumbnail, under the schedules */
+  let ny = Math.max(y + 26, PH*0.55);
+  s += txt(sx, ny, 'NEST \u00b7 ' + D.sheets.length + ' SHEETS', 10, soft, ' letter-spacing="3"'); ny += 14;
+  const tw = (sw - 14)/2, nk = tw/SHEET_L;
+  D.sheets.forEach((sheet, i) => {
+    const ox = sx + (i % 2)*(tw + 14), oy = ny + Math.floor(i/2)*(SHEET_W*nk + 26) + 12;
+    if(oy + SHEET_W*nk > PH - M - 60) return;
+    s += txt(ox, oy - 4, 'SHEET ' + (i + 1) + ' \u00b7 ' + sheet.mat + ' MM \u00b7 ' + (sheet.used*100).toFixed(0) + '%', 9, soft);
+    s += box(ox, oy, SHEET_L*nk, SHEET_W*nk, faint);
+    for(const it of sheet.items){
+      s += box(ox + it.x*nk, oy + it.y*nk, it.L*nk, it.W*nk, ink);
+      if(it.L*nk > 22 && it.W*nk > 9)
+        s += txt(ox + it.x*nk + 2, oy + it.y*nk + 8, it.it.p.id, 7, soft);
+    }
+  });
+
+  /* title block */
+  const tb = PH - M - 44;
+  s += '<line x1="' + M + '" y1="' + tb + '" x2="' + (PW - M) + '" y2="' + tb + '" stroke="' + ink + '" stroke-width="1"/>';
+  s += txt(M, tb + 20, 'MALLEABLE SYSTEM \u00b7 STORAGE', 11, ink, ' letter-spacing="3"');
+  s += txt(M, tb + 36, 'All figures in millimetres. Sheet goods ' + T + ' mm, back ' + BACK_T + ' mm, drawer boxes ' + DRW_T +
+           ' mm. 32 mm system, first hole 37 from the front edge, 5 mm \u00d7 13 deep.', 10, soft);
+  s += txt(PW - M, tb + 20, Math.round(S.W) + ' \u00d7 ' + Math.round(S.H) + ' \u00d7 ' + Math.round(S.D) +
+           '   \u00b7   ' + D.sheets.length + ' sheets   \u00b7   ' + sum(D.parts.map(p => p.qty)) + ' parts', 11, ink, ' text-anchor="end"');
+  s += txt(PW - M, tb + 36, 'noahtaylor.co/malleable-system \u00b7 ' + new Date().toISOString().slice(0, 10), 10, soft, ' text-anchor="end"');
+  return s + '</svg>';
+}
+function exportDrawing(){
+  download(slug() + '-drawing-' + stamp() + '.svg', new Blob([drawingSVG()], { type:'image/svg+xml' }));
+  say('drawing out');
+}
+
+/* ── the traveller ───────────────────────────────────────────────
+   What a shop needs that a file cannot carry: the order, the two
+   setups, the three places where a part gets flipped, and the checks
+   worth making before the glue is open. */
+function traveller(){
+  const G = D.G;
+  const L = [];
+  const o = t => L.push(t === undefined ? '' : t);
+  const rule = () => o('-'.repeat(66));
+  o('MALLEABLE SYSTEM / STORAGE');
+  rule();
+  o('ASK        ' + (S.q || '(none)'));
+  o('BUILT AS   ' + S.label + ', ' + S.cols + ' bay' + (S.cols === 1 ? '' : 's') + (S.rows > 1 ? ' over ' + S.rows + ' rows' : ''));
+  o('OVERALL    ' + Math.round(S.W) + ' W x ' + Math.round(S.H) + ' H x ' +
+    Math.round(S.D) + ' D' + (G.faces.length ? ' (+' + FACE_T + ' for the fronts)' : '') +
+    '   /   ' + mm2in(S.W) + '" x ' + mm2in(S.H) + '" x ' + mm2in(S.D) + '"');
+  o('BAY        ' + Math.round(G.bayW) + ' clear, ' + Math.round(G.Dclr) + ' deep to the back');
+  o('MASS       about ' + Math.round(G.kg) + ' kg empty');
+  o('SHEETS     ' + D.sheets.map(s => s.mat + ' mm').join(', ') + '  (' + D.sheets.length + ')');
+  o('TABLE TIME about ' + (D.run.mins < 60 ? Math.round(D.run.mins) + ' min' : (D.run.mins/60).toFixed(1) + ' h') +
+    ', ' + D.run.holes + ' holes, ' + Math.round(D.run.cut/1000) + ' m of profile');
+  o();
+  rule();
+  o('STOCK');
+  rule();
+  o('  ' + T + ' mm ply, 2440 x 1220, grain down the length. Parts are nested');
+  o('  with the grain honoured; the 6 mm backs and bottoms are the only');
+  o('  parts allowed to turn.');
+  o('  Cut sizes in the list are ' + BAND_T.toFixed(1) + ' mm under on every banded edge, so the');
+  o('  finished panel lands on the drawing.');
+  o();
+  rule();
+  o('MACHINE');
+  rule();
+  o('  Cutter    ' + BIT_D + ' mm three-flute compression spiral');
+  o('  Spindle   ' + BIT_RPM + ' rpm');
+  o('  Feed      ' + FEED + ' mm/min, plunge ' + PLUNGE + ', ' + PASS_Z + ' mm a pass');
+  o('  Skin      ' + ONION.toFixed(2) + ' mm left under every part - cut them free by hand');
+  o('  Drills    5 mm x 13 (pins and plates), 7 mm through (confirmat' );
+  o('            clearance), 8 mm x 12 (hinge press-ins), 35 mm x 13 (cups)');
+  o('  Order     every hole first while the sheet is whole, then grooves and');
+  o('            pockets, then the profile last. The G-code is written that way.');
+  o();
+  rule();
+  o('SETUPS AND FLIPS');
+  rule();
+  o('  1  Sides, decks, verticals: inside face UP. Every bore and groove in');
+  o('     the files is on that face.');
+  o('  2  Verticals carry pin rows on BOTH faces. Run the sheet, then flip');
+  o('     each vertical about its length and run the same file again: the');
+  o('     32 grid is symmetrical about the panel, so the holes meet.');
+  o('  3  Doors and fronts: outside face DOWN. The cups and press-ins go in');
+  o('     the back of the door.' + (S.pull === 'edge' ? ' The finger pull is a rebate in the back' : ''));
+  if(S.pull === 'edge') o('     top edge - that is the one op on the second face.');
+  o();
+  rule();
+  o('JOINTS');
+  rule();
+  if(S.construction === 'dado'){
+    o('  Stopped dado, ' + DADO_W.toFixed(1) + ' wide x ' + DADO_D.toFixed(1) + ' deep, stopping ' + DADO_STOP + ' short of');
+    o('  the front edge. The panel landing in it is notched ' + DADO_STOP + ' x ' + DADO_D.toFixed(1) + ' at that');
+    o('  corner; the notch is in the file.');
+    o('  Confirmat 6.3 x 50: the 7 mm clearance is bored in the face of the');
+    o('  side. With the joint closed and clamped, drill the 5 mm pilot into');
+    o('  the panel edge through that hole, then drive the screw. No edge');
+    o('  boring machine is needed and nothing shows on a banded edge.');
+  } else {
+    o('  8 x 30 dowels on the 32 grid. This wants a doweller or a line borer:');
+    o('  the holes in the panel EDGES are not in these files, because a three');
+    o('  axis router cannot reach them. Switch the joint to Dado if the shop');
+    o('  has only the router.');
+  }
+  o();
+  rule();
+  o('THE 32 MM SYSTEM');
+  rule();
+  o('  Pin and plate holes: 5 mm, 13 deep, 32 pitch, first line ' + SYS_FR + ' in from');
+  o('  the front edge, second line ' + SYS_FR + ' in from the back.');
+  o('  Hinge cup: 35 mm, 13 deep, centre ' + CUP_EDGE + ' in from the door edge, two');
+  o('  8 mm press-ins ' + CUP_SCR + ' apart and ' + (CUP_EDGE + CUP_OFF) + ' in from the edge.');
+  o('  Hinge plate: two 5 mm on the ' + SYS_FR + ' line, 32 apart, centred on the hinge.');
+  if(G.drawers.length){
+    o('  Runner: ' + (S.slides === 'under' ? 'Blum TANDEM undermount' : 'Accuride side mount') + ', ' + G.slide + ' mm.');
+    o('  Drawer box outside width = bay clear width minus ' + (S.slides === 'under' ? '42' : '25.4') + '.');
+    o('  Box bottom sits ' + DRW_GUP + ' up the side, in a ' + BACK_GW + ' groove 8 deep.');
+    if(S.slides === 'under') o('  Notch the rear bottom corner of each side for the locking device.');
+  }
+  o();
+  rule();
+  o('ORDER OF WORK');
+  rule();
+  const steps = [
+    'Lay up the sheets, vacuum on, zero at the lower left corner of the sheet, Z0 on the top face.',
+    'Run the drill blocks, smallest bit first. Check one 5 mm hole for depth before letting it run.',
+    'Run the grooves and pockets. Check a dado on an offcut: ' + DADO_W.toFixed(1) + ' should take an ' + T + ' panel with a tap.',
+    'Run the profile. Cut the parts free, sand the skin off the back edge.',
+    'Band the exposed edges, trim flush.',
+    'Dry fit the carcass: decks into the dados, verticals in, back into the groove. The back is what squares it.',
+    'Confirmats in. Check the diagonal before the last two go in.',
+    G.drawers.length ? 'Runners on the 37 line, boxes together, fronts on with two 4 x 30 through the box.' : null,
+    G.faces.filter(f => f.kind === 'door').length ? 'Plates on the 37 line, hinges clipped on, doors hung, then set the reveals: ' + REV_OUT + ' outside and ' + REV_MID + ' between.' : null,
+    S.base === 'plinth' ? 'Plinth together, carcass down on it, screwed up through the bottom deck.' :
+    S.base === 'legs' ? 'Legs in, levelled, toe board clipped on.' :
+    S.base === 'wall' ? 'Cleat ripped at 45, half on the carcass, half on the wall into studs, then lift it on.' : null,
+    S.litterCol !== undefined ? 'Felt the entry edge, drop the tray floor in, pan in. Check the cat goes in before the client does.' : null,
+    'Pulls on, ' + S.ctc + ' centres.'
+  ].filter(Boolean);
+  steps.forEach((t, i) => o('  ' + String(i + 1).padStart(2) + '  ' + t));
+  o();
+  if(D.warn.length){
+    rule();
+    o('WATCH');
+    rule();
+    for(const w of D.warn) o('  - ' + w);
+    o();
+  }
+  rule();
+  o('HARDWARE PULL');
+  rule();
+  for(const h of D.hw)
+    o('  ' + String(h.qty).padStart(5) + ' ' + (h.unit !== 'ea' ? h.unit : '  ') + '  ' +
+      (h.pn === '-' ? '' : h.pn + '  ') + h.item);
+  o();
+  o('  Material $' + D.cost.sheet.toFixed(0) + ', hardware $' + D.cost.hw.toFixed(0) +
+    ', together $' + (D.cost.sheet + D.cost.hw).toFixed(0) + ' at the guide prices.');
+  o();
+  o('Generated by noahtaylor.co/malleable-system, ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + '.');
+  return L.join('\n') + '\n';
+}
+function exportTraveller(){
+  download(slug() + '-traveller-' + stamp() + '.txt', new Blob([traveller()], { type:'text/plain' }));
+  say('traveller out');
+}
+function jsonDoc(){
+  return {
+    system:'malleable-system-storage', version:1, generated:new Date().toISOString(),
+    ask:S.q, design:{ archetype:S.arch, label:S.label, W:S.W, H:S.H, D:S.D, base:S.base,
+      cols:S.cols, rows:S.rows, cells:S.cells, construction:S.construction, slides:S.slides,
+      back:S.back, pull:S.pull, ctc:S.ctc, adjustable:S.adj, vent:S.vent, cable:S.cable,
+      catEntry:S.catIn || null },
+    system_constants:{ sheet:[SHEET_L, SHEET_W], stock:T, back:BACK_T, drawer:DRW_T, pitch:SYS,
+      firstHole:SYS_FR, pin:[PIN_D, PIN_Z], cup:[CUP_D, CUP_Z, CUP_EDGE], reveal:[REV_OUT, REV_MID],
+      bit:BIT_D, feed:FEED, onion:ONION },
+    parts:D.parts.map(p => ({ id:p.id, name:p.name, qty:p.qty, cut:[p.cutL, p.cutW], finished:[p.L, p.W],
+      stock:p.mat, grain:p.grain, band:p.band, bandM:p.bandM, ops:p.ops, note:p.note || '' })),
+    hardware:D.hw.map(h => ({ pn:h.pn, item:h.item, qty:h.qty, unit:h.unit, where:h.where })),
+    sheets:D.sheets.map((s, i) => ({ n:i + 1, stock:s.mat, used:s.used,
+      items:s.items.map(it => ({ part:it.it.p.id, inst:it.it.inst, x:it.x, y:it.y, L:it.L, W:it.W, rotated:!!it.rot })) })),
+    checks:D.warn, notes:S.notes,
+    estimate:{ sheets:D.sheets.length, minutes:Math.round(D.run.mins), holes:D.run.holes,
+      material:D.cost.sheet, hardware:D.cost.hw, kg:Math.round(D.G.kg) }
+  };
+}
+function exportJSON(){
+  download(slug() + '-' + stamp() + '.json', new Blob([JSON.stringify(jsonDoc(), null, 2)], { type:'application/json' }));
+  say('design out');
+}
+/* the packet: one zip, because a browser asked for twelve downloads
+   at once quietly drops half of them */
+function exportPacket(){
+  if(typeof fflate === 'undefined' || !fflate.zipSync){
+    exportCutCSV(); exportHWCSV(); exportDXF(); exportNC(); exportDrawing(); exportTraveller(); exportJSON();
+    say('the packet, file by file');
+    return;
+  }
+  const base = slug() + '-' + stamp();
+  const F = {}, put = (name, text) => { F[name] = fflate.strToU8(text); };
+  put('cutlist.csv', cutCSV());
+  put('hardware.csv', hwCSV());
+  put('drawing.svg', drawingSVG());
+  put('traveller.txt', traveller());
+  put('design.json', JSON.stringify(jsonDoc(), null, 2));
+  D.sheets.forEach((sh, i) => {
+    const n = 'sheet' + (i + 1) + '-' + sh.mat + 'mm';
+    put('sheets/' + n + '.dxf', dxfFor(sh, i));
+    put('sheets/' + n + '.nc', ncFor(sh, i));
+  });
+  put('README.txt', [
+    'MALLEABLE SYSTEM / STORAGE',
+    '',
+    'Ask:      ' + (S.q || '(none)'),
+    'Built as: ' + S.label + ', ' + Math.round(S.W) + ' x ' + Math.round(S.H) + ' x ' + Math.round(S.D) + ' mm',
+    'Made:     ' + new Date().toISOString().slice(0, 16).replace('T', ' '),
+    '',
+    'traveller.txt   read this first: stock, cutter, feeds, setups, order of work',
+    'cutlist.csv     every panel, cut size, stock, banded edges',
+    'hardware.csv    the pull, with part numbers and counts',
+    'drawing.svg     elevation, plan with the doors swung, schedules, title block',
+    'sheets/*.dxf    one per sheet, R12, layers OUTLINE CUTOUT POCKET GROOVE DRILL5',
+    '                DRILL7 DRILL8 DRILL35 TEXT',
+    'sheets/*.nc     one per sheet: bores, then pockets and grooves, then the',
+    '                profile with a ' + ONION.toFixed(2) + ' mm skin left under every part',
+    'design.json     the whole solved design, to feed back in or to diff',
+    '',
+    'Sheet origin is the lower left corner, Z0 on the top face of the stock.',
+    'Everything is millimetres. The hole grid is the 32 mm system, first line',
+    '' + SYS_FR + ' mm in from the front edge.'
+  ].join('\n') + '\n');
+  const zip = fflate.zipSync(F, { level:6 });
+  download(base + '-packet.zip', new Blob([zip], { type:'application/zip' }));
+  say('the whole packet, ' + Object.keys(F).length + ' files');
+}
+
+function exportPNG(){
+  if(VIEW === 'nest'){
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(VIEWPORT.w) + '" height="' +
+      Math.round(VIEWPORT.h) + '"><rect width="100%" height="100%" fill="#fff"/>' + nestSVG() + '</svg>';
+    download(slug() + '-nest.svg', new Blob([svg], { type:'image/svg+xml' }));
+    say('nest out');
+    return;
+  }
+  draw();
+  cvs.toBlob(b => { if(b){ download(slug() + '.png', b); say('PNG out'); } }, 'image/png');
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   10 · THE HANDLE
+   Drag turns it, scroll sizes it, and the ask is always one field
+   away. Nothing else is a gesture.
+   ══════════════════════════════════════════════════════════════════ */
+const view = document.getElementById('view');
+let drag = null;
+view.addEventListener('pointerdown', e => {
+  drag = { x:e.clientX, y:e.clientY, yaw:CAM.yaw, pitch:CAM.pitch,
+           px:CAM.panx, py:CAM.pany, nx:NESTPX, ny:NESTPY, pan:e.shiftKey || VIEW === 'nest' };
+  view.setPointerCapture(e.pointerId);
+});
+view.addEventListener('pointermove', e => {
+  if(!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if(VIEW === 'nest'){ NESTPX = drag.nx + dx; NESTPY = drag.ny + dy; }
+  else if(drag.pan){ CAM.panx = drag.px - dx; CAM.pany = drag.py + dy; }
+  else {
+    CAM.yaw = drag.yaw + dx*0.008;
+    CAM.pitch = clamp(drag.pitch + dy*0.008, -Math.PI/2 + 0.002, Math.PI/2 - 0.002);
+  }
+  draw(); overlay();
+});
+const endDrag = e => { drag = null; try{ view.releasePointerCapture(e.pointerId); }catch(_){} rulers(); };
+view.addEventListener('pointerup', endDrag);
+view.addEventListener('pointercancel', endDrag);
+view.addEventListener('wheel', e => {
+  e.preventDefault();
+  const f = Math.exp(-e.deltaY*0.0014);
+  if(VIEW === 'nest') NESTZ = clamp(NESTZ*f, 0.3, 8);
+  else CAM.zoom = clamp(CAM.zoom*f, 0.25, 12);
+  draw(); overlay(); rulers();
+}, { passive:false });
+
+let rafPending = false;
+const onResize = () => {
+  if(rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => { rafPending = false; if(D) refresh(); });
+};
+window.addEventListener('resize', onResize);
+if('ResizeObserver' in window) new ResizeObserver(onResize).observe(view);
+document.addEventListener('keydown', e => {
+  if(e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if(k === 'i') setView('iso'); else if(k === 'f') setView('front');
+  else if(k === 'p') setView('plan'); else if(k === 'n') setView('nest');
+  else if(k === '/'){ e.preventDefault(); document.getElementById('q').focus(); document.getElementById('q').select(); }
+});
+
+/* ══════════════════════════════════════════════════════════════════
+   11 · START
+   ══════════════════════════════════════════════════════════════════ */
+const EXAMPLES = [
+  'credenza with a hidden litterbox',
+  'media console 72 inches wide with vinyl storage',
+  'wall mounted cubes, four wide',
+  'bookcase 2100 tall with adjustable shelves',
+  'dresser with six drawers',
+  'wardrobe 1000 wide with a hanging rail',
+  'sideboard 1600 with drawers over doors',
+  'coffee table 1100 x 400 x 600'
+];
+const chips = document.getElementById('chips');
+for(const t of EXAMPLES.slice(0, 3)){
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'chip'; b.textContent = t;
+  b.addEventListener('click', () => { document.getElementById('q').value = t; ask(t); });
+  chips.appendChild(b);
+}
+function ask(q){
+  generate(q);
+  try{ history.replaceState(null, '', '#' + encodeURIComponent(q)); }catch(_){}
+}
+document.getElementById('ask').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = document.getElementById('q').value.trim();
+  ask(q || document.getElementById('q').placeholder);
+});
+
+const first = decodeURIComponent((location.hash || '').replace(/^#/, '')) ||
+              'credenza with a hidden litterbox';
+document.getElementById('q').value = first;
+ask(first);
+
+})();
+</script>
+</body>
+</html>
