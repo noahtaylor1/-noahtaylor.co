@@ -390,7 +390,26 @@ function say(t){
   clearTimeout(msgTimer);
   msgTimer = setTimeout(() => { e.style.opacity = '0'; }, 2600);
 }
+/* The page is also published as a Claude artifact, and a page inside
+   that frame is not allowed to start a download itself - it has to
+   hand the file to the host. So: ask for the hand-off once at boot,
+   use it if it answers, and fall back to the anchor everywhere else,
+   which is what the site itself uses. The host takes a zip but not a
+   DXF or an NC, so there the packet is the way out and the strip
+   says so rather than failing quietly. */
+let DL = null;
+if(self.claude && self.claude.use) self.claude.use('downloads').then(d => { DL = d; }, () => {});
+
 function download(name, blob){
+  if(DL){
+    DL.save({ filename: name, data: blob }).then(null, e => {
+      const c = e && e.code;
+      say(c === 'rejected_extension' ? name.split('.').pop().toUpperCase() +
+            ' cannot be handed over here - take the packet' :
+          c === 'declined' ? 'save declined' : 'save failed');
+    });
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
