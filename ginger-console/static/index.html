@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121211">
+<title>Ginger</title>
+<style>
+:root{
+  --bg:#121211; --card:#1a1a19; --line:#2c2c2a;
+  --ink:#eceae7; --dim:#8d8a85; --faint:#5c5a56;
+  --go:#6ab97a; --warm:#d99a4e; --stop:#cf5f52; --cool:#5d8fb3;
+  --nums:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+/* .btns sets display:flex, which out-specifies the browser's own
+   [hidden]{display:none} and leaves hidden elements on screen. Settle it
+   once here rather than per class. */
+[hidden]{display:none !important}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:400 16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;}
+body{padding:0 0 110px}
+h2{font-size:12px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;
+   color:var(--faint);margin:0 0 12px}
+.wrap{max-width:860px;margin:0 auto;padding:0 20px}
+
+/* ---- header: the machine, and whether we can hear it ---- */
+header{position:sticky;top:0;z-index:20;background:var(--bg);
+  border-bottom:1px solid var(--line)}
+.hrow{max-width:860px;margin:0 auto;padding:16px 20px;
+  display:flex;align-items:baseline;gap:12px}
+.name{font-size:20px;font-weight:500;letter-spacing:.01em}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--faint);
+  align-self:center;flex:none;transition:background .3s}
+.dot.live{background:var(--go)}
+.dot.busy{background:var(--warm)}
+.dot.bad{background:var(--stop)}
+.state{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.spacer{flex:1}
+.linkish{background:none;border:0;color:var(--faint);font:inherit;font-size:13px;
+  cursor:pointer;padding:4px 0;text-decoration:underline;text-underline-offset:3px}
+.linkish:hover{color:var(--dim)}
+
+section{padding:26px 0;border-bottom:1px solid var(--line)}
+section:last-of-type{border-bottom:0}
+
+/* ---- the job ---- */
+.job-file{font-size:18px;overflow-wrap:anywhere;margin:0 0 4px;min-height:26px}
+.job-file.none{color:var(--faint)}
+.pct{font:500 56px/1 var(--nums);letter-spacing:-.02em;font-variant-numeric:tabular-nums;
+  margin:14px 0 10px}
+.pct small{font-size:22px;color:var(--dim);font-weight:400}
+.bar{height:8px;background:#232322;border-radius:4px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:var(--go);
+  transition:width .6s linear}
+.bar.paused>i{background:var(--warm)}
+.bar.bad>i{background:var(--stop)}
+.facts{display:flex;flex-wrap:wrap;gap:0 34px;margin-top:16px}
+.fact{min-width:92px}
+.fact b{display:block;font:500 19px/1.3 var(--nums);font-variant-numeric:tabular-nums}
+.fact span{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+
+/* ---- buttons ---- */
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+button.b{appearance:none;border:1px solid var(--line);background:var(--card);
+  color:var(--ink);font:500 15px/1 inherit;letter-spacing:.01em;
+  padding:15px 22px;border-radius:7px;cursor:pointer;min-height:48px;
+  transition:border-color .15s,background .15s,opacity .15s}
+button.b:hover:not(:disabled){border-color:#4a4a47;background:#212120}
+button.b:disabled{opacity:.3;cursor:default}
+button.b.go{border-color:#2f5c39;background:#1b2e20;color:#bfe3c8}
+button.b.go:hover:not(:disabled){background:#223a28}
+button.b.warn{border-color:#5c4a2c;background:#2a2318;color:#e8cfa5}
+button.b.warn:hover:not(:disabled){background:#352c1e}
+button.b.danger{border-color:#5c3330;background:#2b1c1a;color:#e9b7b1}
+button.b.danger:hover:not(:disabled){background:#3a2320}
+
+/* ---- heat ---- */
+.temps{display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:10px}
+.t{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:13px 14px}
+.t .tn{font-size:11px;letter-spacing:.11em;text-transform:uppercase;color:var(--faint);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t .tv{font:500 27px/1.2 var(--nums);font-variant-numeric:tabular-nums;margin-top:5px}
+.t .tv u{text-decoration:none;color:var(--faint);font-size:15px}
+.t .tt{font-size:12px;color:var(--dim);font-family:var(--nums);min-height:17px}
+.t .tt.off{color:var(--faint)}
+.t.hot .tv{color:var(--warm)}
+.t.at .tv{color:var(--go)}
+.t.sensor .tv{color:var(--cool);font-size:22px}
+.pwr{height:3px;background:#232322;border-radius:2px;margin-top:9px;overflow:hidden}
+.pwr>i{display:block;height:100%;width:0;background:var(--warm);transition:width .8s linear}
+
+/* ---- send ---- */
+.drop{border:1.5px dashed #3a3a37;border-radius:10px;padding:34px 20px;text-align:center;
+  cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--go);background:#181d18}
+.drop p{margin:0;color:var(--dim);font-size:15px}
+.drop p b{color:var(--ink);font-weight:500}
+.drop .sub{font-size:13px;color:var(--faint);margin-top:6px}
+.picked{display:flex;align-items:center;gap:12px;background:var(--card);
+  border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+.picked .pf{flex:1;min-width:0}
+.picked .pf b{display:block;font-size:15px;overflow-wrap:anywhere;font-weight:500}
+.picked .pf span{font-size:12px;color:var(--faint);font-family:var(--nums)}
+.up{height:5px;background:#232322;border-radius:3px;overflow:hidden;margin-top:14px}
+.up>i{display:block;height:100%;width:0;background:var(--cool);transition:width .15s}
+
+/* ---- files on the machine ---- */
+.files{display:flex;flex-direction:column;gap:1px;background:var(--line);
+  border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.f{display:flex;align-items:center;gap:14px;background:var(--card);padding:13px 15px}
+.f .fn{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere}
+.f .fs{font:12px var(--nums);color:var(--faint);white-space:nowrap}
+.f button{appearance:none;border:1px solid var(--line);background:#202020;color:var(--dim);
+  font:500 13px inherit;padding:9px 15px;border-radius:6px;cursor:pointer;min-height:38px}
+.f button:hover:not(:disabled){color:var(--ink);border-color:#4a4a47}
+.f button:disabled{opacity:.3;cursor:default}
+.empty{color:var(--faint);font-size:14px;padding:4px 0}
+
+/* ---- the stop bar, always reachable ---- */
+.estop-bar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--bg);
+  border-top:1px solid var(--line);padding:12px 20px calc(12px + env(safe-area-inset-bottom))}
+.estop-in{max-width:860px;margin:0 auto;display:flex;align-items:center;gap:14px}
+.estop-in .note{flex:1;font-size:12px;color:var(--faint);line-height:1.35}
+.estop-in button{appearance:none;border:1px solid #6e3630;background:#33211e;color:#f0b9b2;
+  font:600 14px/1 inherit;letter-spacing:.06em;text-transform:uppercase;
+  padding:15px 24px;border-radius:7px;cursor:pointer;min-height:50px;white-space:nowrap}
+.estop-in button:hover{background:#442824}
+
+/* ---- overlay confirm: a shop tablet should not get a browser dialog ---- */
+.veil{position:fixed;inset:0;z-index:50;background:rgba(8,8,8,.74);
+  display:flex;align-items:center;justify-content:center;padding:24px}
+.veil[hidden]{display:none}
+.sheet{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:26px;max-width:430px;width:100%}
+.sheet h3{margin:0 0 10px;font-size:19px;font-weight:500}
+.sheet p{margin:0 0 20px;color:var(--dim);font-size:15px;overflow-wrap:anywhere}
+.sheet .btns{margin:0}
+.sheet input{width:100%;background:#131312;border:1px solid var(--line);border-radius:7px;
+  color:var(--ink);font:16px var(--nums);padding:13px 14px;margin-bottom:18px}
+
+.flash{position:fixed;left:50%;transform:translateX(-50%);bottom:92px;z-index:40;
+  background:#262625;border:1px solid var(--line);border-radius:8px;
+  padding:13px 18px;font-size:14px;max-width:min(90vw,520px);
+  box-shadow:0 8px 28px rgba(0,0,0,.5)}
+.flash[hidden]{display:none}
+.flash.bad{border-color:#6e3630;background:#33211e;color:#f0b9b2}
+.flash.good{border-color:#2f5c39;background:#1b2e20;color:#bfe3c8}
+@media (max-width:520px){
+  .pct{font-size:46px}
+  .hrow,.wrap{padding-left:16px;padding-right:16px}
+  /* Two tidy columns beat a ragged wrap. */
+  .facts{display:grid;grid-template-columns:1fr 1fr;gap:16px 20px}
+  /* The caption costs five lines on a phone and the warning is repeated in the
+     confirm sheet anyway, where it is actually read. */
+  .estop-in .note{display:none}
+  .estop-in button{flex:1}
+  .flash{bottom:104px}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hrow">
+    <span class="dot" id="dot"></span>
+    <span class="name" id="mname">Ginger</span>
+    <span class="state" id="statew">connecting</span>
+    <span class="spacer"></span>
+    <button class="linkish" id="tokbtn" hidden>key</button>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <section>
+    <h2>Job</h2>
+    <p class="job-file none" id="jobfile">nothing printing</p>
+    <div class="pct" id="pct">—<small>%</small></div>
+    <div class="bar" id="bar"><i></i></div>
+    <div class="facts">
+      <div class="fact"><b id="f-el">—</b><span>elapsed</span></div>
+      <div class="fact"><b id="f-left">—</b><span>remaining</span></div>
+      <div class="fact" id="f-layer-w" hidden><b id="f-layer">—</b><span>layer</span></div>
+      <div class="fact"><b id="f-z">—</b><span>height</span></div>
+    </div>
+    <div class="btns">
+      <button class="b warn" id="b-pause" disabled>Pause</button>
+      <button class="b go" id="b-resume" disabled hidden>Resume</button>
+      <button class="b danger" id="b-cancel" disabled>Cancel print</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Heat</h2>
+    <div class="temps" id="temps"><p class="empty">waiting for the machine…</p></div>
+  </section>
+
+  <section>
+    <h2>Send a file</h2>
+    <div id="picked-w"></div>
+    <div class="drop" id="drop" tabindex="0" role="button">
+      <p><b>Drop a .gcode file here</b></p>
+      <p class="sub">or tap to choose one</p>
+    </div>
+    <input type="file" id="pick" accept=".gcode,.gco,.g,.nc,.ngc" hidden>
+    <div class="up" id="up" hidden><i></i></div>
+    <div class="btns" id="send-btns" hidden>
+      <button class="b" id="b-send">Send to machine</button>
+      <button class="b go" id="b-sendgo">Send and start</button>
+      <button class="b" id="b-clear">Clear</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>On the machine</h2>
+    <div class="files" id="files"></div>
+    <p class="empty" id="files-empty" hidden>no gcode on the machine yet</p>
+  </section>
+
+</div>
+
+<div class="estop-bar">
+  <div class="estop-in">
+    <span class="note">Stops the machine at once and shuts Klipper down. Needs a
+      firmware restart afterwards.</span>
+    <button id="b-estop">Emergency stop</button>
+  </div>
+</div>
+
+<div class="veil" id="veil" hidden>
+  <div class="sheet">
+    <h3 id="sh-title">Are you sure?</h3>
+    <p id="sh-body"></p>
+    <input type="password" id="sh-input" hidden autocomplete="off">
+    <div class="btns">
+      <button class="b" id="sh-yes">Yes</button>
+      <button class="b" id="sh-no">No</button>
+    </div>
+  </div>
+</div>
+
+<div class="flash" id="flash" hidden></div>
+
+<script>
+(function(){
+'use strict';
+var $ = function(id){ return document.getElementById(id); };
+var TOKKEY = 'ginger.token';
+var token = '';
+try { token = localStorage.getItem(TOKKEY) || ''; } catch(e){}
+
+/* ---------- talking to the gateway ---------- */
+
+function api(path, opts){
+  opts = opts || {};
+  opts.headers = Object.assign({'X-Ginger-Token': token}, opts.headers || {});
+  return fetch(path, opts).then(function(r){
+    return r.json().catch(function(){ return {ok:false, error:'the gateway sent something unreadable'}; })
+      .then(function(j){
+        if (r.status === 401 || j.need_token) {
+          askToken(); revealKeyButton();
+          var err = new Error('this console is locked - enter its key');
+          err.locked = true;
+          throw err;
+        }
+        if (!r.ok || j.ok === false) throw new Error(j.error || ('the gateway returned ' + r.status));
+        return j;
+      });
+  });
+}
+
+/* ---------- small talk ---------- */
+
+var flashT;
+function flash(msg, kind){
+  var f = $('flash');
+  f.textContent = msg;
+  f.className = 'flash' + (kind ? ' ' + kind : '');
+  f.hidden = false;
+  clearTimeout(flashT);
+  flashT = setTimeout(function(){ f.hidden = true; }, kind === 'bad' ? 7000 : 4000);
+}
+
+/* An in-page confirm. A shop tablet should not be handed a browser dialog, and
+   a mis-tap should never be one tap away from stopping a twenty-hour print. */
+function confirmBox(title, body, yesLabel, kind){
+  return new Promise(function(res){
+    $('sh-title').textContent = title;
+    $('sh-body').textContent = body || '';
+    $('sh-input').hidden = true;
+    var yes = $('sh-yes'), no = $('sh-no');
+    yes.textContent = yesLabel || 'Yes';
+    yes.className = 'b ' + (kind || 'go');
+    $('veil').hidden = false;
+    function done(v){
+      $('veil').hidden = true;
+      yes.onclick = null; no.onclick = null;
+      document.removeEventListener('keydown', key);
+      res(v);
+    }
+    function key(e){ if (e.key === 'Escape') done(false); }
+    yes.onclick = function(){ done(true); };
+    no.onclick = function(){ done(false); };
+    document.addEventListener('keydown', key);
+    yes.focus();
+  });
+}
+
+function askToken(){
+  $('sh-title').textContent = 'Key';
+  $('sh-body').textContent = 'This console is reached from outside the shop, so it wants its key.';
+  var inp = $('sh-input');
+  inp.hidden = false;
+  inp.value = token;
+  $('sh-yes').textContent = 'Save';
+  $('sh-yes').className = 'b go';
+  $('veil').hidden = false;
+  inp.focus();
+  $('sh-yes').onclick = function(){
+    token = inp.value.trim();
+    try { localStorage.setItem(TOKKEY, token); } catch(e){}
+    $('veil').hidden = true;
+    $('sh-input').hidden = true;
+    poll(true);
+  };
+  $('sh-no').onclick = function(){ $('veil').hidden = true; $('sh-input').hidden = true; };
+}
+$('tokbtn').onclick = askToken;
+function revealKeyButton(){ $('tokbtn').hidden = false; }
+
+/* ---------- formatting ---------- */
+
+function clock(s){
+  if (s === null || s === undefined || !isFinite(s)) return '—';
+  s = Math.max(0, Math.round(s));
+  var h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+  if (h) return h + 'h ' + String(m).padStart(2,'0') + 'm';
+  if (m) return m + 'm ' + String(sec).padStart(2,'0') + 's';
+  return sec + 's';
+}
+function bytes(n){
+  if (!n && n !== 0) return '';
+  var u = ['B','kB','MB','GB'], i = 0;
+  while (n >= 1024 && i < 3) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + ' ' + u[i];
+}
+function ago(t){
+  if (!t) return '';
+  var d = Date.now()/1000 - t;
+  if (d < 90) return 'just now';
+  if (d < 5400) return Math.round(d/60) + ' min ago';
+  if (d < 172800) return Math.round(d/3600) + ' h ago';
+  return Math.round(d/86400) + ' d ago';
+}
+
+/* ---------- the frame ---------- */
+
+var last = {state:'', busy:false};
+
+function paint(s){
+  $('mname').textContent = s.machine || 'Ginger';
+
+  /* An explicit state wins: ok:false only means we have no reading, and
+     'locked' is a reading of a sort. */
+  var st = s.state || (s.ok === false ? 'unreachable' : 'standby');
+  var printing = st === 'printing', paused = st === 'paused';
+  var bad = (st === 'error' || st === 'unreachable' || st === 'shutdown');
+  var locked = (st === 'locked');
+
+  $('statew').textContent = st;
+  var dot = $('dot');
+  dot.className = 'dot' + (bad ? ' bad' : locked ? ' busy' : printing ? ' live'
+                           : paused ? ' busy' : s.ok === false ? ' bad' : ' live');
+
+  /* job */
+  var fn = s.filename || '';
+  var jf = $('jobfile');
+  jf.textContent = fn || (s.error ? s.error : 'nothing printing');
+  jf.className = 'job-file' + (fn ? '' : ' none');
+
+  var p = s.progress || 0;
+  var havePct = printing || paused || st === 'complete';
+  $('pct').innerHTML = (havePct ? Math.floor(p*1000)/10 : '—') + '<small>%</small>';
+  var bar = $('bar');
+  bar.className = 'bar' + (paused ? ' paused' : bad ? ' bad' : '');
+  bar.firstElementChild.style.width = (havePct ? p*100 : 0) + '%';
+
+  $('f-el').textContent = (printing || paused) ? clock(s.elapsed) : '—';
+  $('f-left').textContent = printing ? clock(s.eta) : (paused ? 'paused' : '—');
+  if (s.layer !== null && s.layer !== undefined) {
+    $('f-layer-w').hidden = false;
+    $('f-layer').textContent = s.layer + (s.total_layer ? ' / ' + s.total_layer : '');
+  } else {
+    $('f-layer-w').hidden = true;
+  }
+  var z = s.position && s.position.length > 2 ? s.position[2] : null;
+  $('f-z').textContent = (z === null || z === undefined) ? '—' : z.toFixed(1) + ' mm';
+
+  $('b-pause').disabled = !printing;
+  $('b-pause').hidden = paused;
+  $('b-resume').hidden = !paused;
+  $('b-resume').disabled = !paused;
+  $('b-cancel').disabled = !(printing || paused);
+
+  /* heat */
+  var tw = $('temps');
+  var hs = s.heaters || [];
+  if (!hs.length) {
+    /* The reason is already stated once, up in the job line. Saying it twice on
+       one screen reads as two faults. */
+    tw.innerHTML = '<p class="empty">' + (s.error ? 'no reading while the machine is ' + st
+                                                  : 'no heaters reported') + '</p>';
+  } else {
+    var html = '';
+    for (var i = 0; i < hs.length; i++) {
+      var h = hs[i];
+      var t = (h.temp === null || h.temp === undefined) ? null : h.temp;
+      var tg = h.target || 0;
+      var sensor = h.kind === 'sensor';
+      var at = tg > 0 && t !== null && Math.abs(t - tg) <= 2.5;
+      var cls = 't' + (sensor ? ' sensor' : at ? ' at' : tg > 0 ? ' hot' : '');
+      html += '<div class="' + cls + '">'
+        + '<div class="tn">' + esc(h.name) + '</div>'
+        + '<div class="tv">' + (t === null ? '—' : t.toFixed(1)) + '<u>°</u></div>'
+        + (sensor ? '<div class="tt off">sensor</div>'
+                  : '<div class="tt' + (tg > 0 ? '' : ' off') + '">'
+                    + (tg > 0 ? 'target ' + tg.toFixed(0) + '°' : 'off') + '</div>')
+        + (sensor ? '' : '<div class="pwr"><i style="width:' + Math.round((h.power || 0) * 100) + '%"></i></div>')
+        + '</div>';
+    }
+    tw.innerHTML = html;
+  }
+
+  last.state = st;
+  last.busy = printing || paused;
+}
+
+function esc(s){
+  return String(s).replace(/[&<>"]/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];
+  });
+}
+
+/* ---------- polling ---------- */
+
+var pollT, inflight = false;
+function poll(now){
+  clearTimeout(pollT);
+  if (inflight && !now) return;
+  inflight = true;
+  api('/api/state').then(function(s){
+    paint(s);
+  }).catch(function(e){
+    /* Locked and unreachable look the same to the code and nothing like each
+       other to the person reading it: one wants a key, the other wants someone
+       to go and look at the machine. */
+    paint({ok:false, state: e.locked ? 'locked' : 'unreachable',
+           error:e.message, heaters:[]});
+  }).then(function(){
+    inflight = false;
+    /* A printing machine is worth a second; an idle one is not. */
+    pollT = setTimeout(poll, last.busy ? 1000 : 2500);
+  });
+}
+
+var filesT;
+function loadFiles(){
+  clearTimeout(filesT);
+  api('/api/files').then(function(j){
+    var list = j.files || [];
+    var w = $('files');
+    $('files-empty').hidden = list.length > 0;
+    w.innerHTML = list.map(function(f){
+      return '<div class="f"><span class="fn">' + esc(f.path) + '</span>'
+        + '<span class="fs">' + bytes(f.size) + (f.modified ? ' · ' + ago(f.modified) : '') + '</span>'
+        + '<button data-f="' + esc(f.path) + '">Print</button></div>';
+    }).join('');
+    Array.prototype.forEach.call(w.querySelectorAll('button[data-f]'), function(b){
+      b.disabled = last.busy;
+      b.onclick = function(){ startFile(b.getAttribute('data-f')); };
+    });
+  }).catch(function(e){
+    $('files').innerHTML = '';
+    $('files-empty').hidden = false;
+    $('files-empty').textContent = 'could not read the machine: ' + e.message;
+  }).then(function(){
+    filesT = setTimeout(loadFiles, 20000);
+  });
+}
+
+/* ---------- doing things ---------- */
+
+function startFile(name){
+  confirmBox('Start this print?', name, 'Start', 'go').then(function(ok){
+    if (!ok) return;
+    return api('/api/job/start?filename=' + encodeURIComponent(name), {method:'POST'})
+      .then(function(){ flash('started ' + name, 'good'); poll(true); loadFiles(); })
+      .catch(function(e){ flash(e.message, 'bad'); });
+  });
+}
+
+$('b-pause').onclick = function(){
+  api('/api/job/pause', {method:'POST'})
+    .then(function(){ flash('paused', 'good'); poll(true); })
+    .catch(function(e){ flash(e.message, 'bad'); });
+};
+$('b-resume').onclick = function(){
+  api('/api/job/resume', {method:'POST'})
+    .then(function(){ flash('resumed', 'good'); poll(true); })
+    .catch(function(e){ flash(e.message, 'bad'); });
+};
+$('b-cancel').onclick = function(){
+  confirmBox('Cancel the print?', 'The machine stops and the part is scrap. This cannot be undone.',
+             'Cancel the print', 'danger').then(function(ok){
+    if (!ok) return;
+    api('/api/job/cancel', {method:'POST'})
+      .then(function(){ flash('cancelled', 'good'); poll(true); })
+      .catch(function(e){ flash(e.message, 'bad'); });
+  });
+};
+$('b-estop').onclick = function(){
+  confirmBox('Emergency stop?', 'Everything halts now and Klipper shuts down. Someone has to restart the firmware at the machine before it will print again.',
+             'Stop everything', 'danger').then(function(ok){
+    if (!ok) return;
+    api('/api/estop', {method:'POST'})
+      .then(function(){ flash('emergency stop sent', 'bad'); poll(true); })
+      .catch(function(e){ flash(e.message, 'bad'); });
+  });
+};
+
+/* ---------- picking and sending ---------- */
+
+var file = null;
+
+function showPicked(){
+  var w = $('picked-w');
+  if (!file) {
+    w.innerHTML = '';
+    $('drop').hidden = false;
+    $('send-btns').hidden = true;
+    $('up').hidden = true;
+    return;
+  }
+  w.innerHTML = '<div class="picked"><div class="pf"><b>' + esc(file.name) + '</b>'
+    + '<span>' + bytes(file.size) + '</span></div></div>';
+  $('drop').hidden = true;
+  $('send-btns').hidden = false;
+}
+
+function take(f){
+  if (!f) return;
+  if (!/\.(gcode|gco|g|nc|ngc)$/i.test(f.name)) {
+    flash('that is not a gcode file', 'bad');
+    return;
+  }
+  file = f;
+  showPicked();
+}
+
+var drop = $('drop');
+drop.onclick = function(){ $('pick').click(); };
+drop.onkeydown = function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('pick').click(); } };
+$('pick').onchange = function(){ take(this.files && this.files[0]); this.value = ''; };
+['dragenter','dragover'].forEach(function(ev){
+  drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add('over'); });
+});
+['dragleave','drop'].forEach(function(ev){
+  drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove('over'); });
+});
+drop.addEventListener('drop', function(e){
+  take(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+});
+window.addEventListener('dragover', function(e){ e.preventDefault(); });
+window.addEventListener('drop', function(e){ e.preventDefault(); });
+$('b-clear').onclick = function(){ file = null; showPicked(); };
+
+function send(start){
+  if (!file) return;
+  var f = file;
+  var btns = $('send-btns').querySelectorAll('button');
+  Array.prototype.forEach.call(btns, function(b){ b.disabled = true; });
+  var upw = $('up');
+  upw.hidden = false;
+  upw.firstElementChild.style.width = '0%';
+
+  var x = new XMLHttpRequest();
+  x.open('POST', '/api/upload?name=' + encodeURIComponent(f.name) + '&start=' + (start ? 1 : 0));
+  x.setRequestHeader('X-Ginger-Token', token);
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.upload.onprogress = function(e){
+    if (e.lengthComputable) upw.firstElementChild.style.width = (e.loaded / e.total * 100) + '%';
+  };
+  x.onload = function(){
+    Array.prototype.forEach.call(btns, function(b){ b.disabled = false; });
+    var j = {};
+    try { j = JSON.parse(x.responseText); } catch(e){}
+    if (x.status === 401 || j.need_token) { upw.hidden = true; askToken(); return; }
+    if (x.status >= 200 && x.status < 300 && j.ok !== false) {
+      upw.firstElementChild.style.width = '100%';
+      flash(start ? ('sent and started ' + f.name) : ('sent ' + f.name + ' to the machine'), 'good');
+      file = null;
+      setTimeout(function(){ showPicked(); }, 700);
+      poll(true); loadFiles();
+    } else {
+      upw.hidden = true;
+      flash(j.error || ('the gateway returned ' + x.status), 'bad');
+    }
+  };
+  x.onerror = function(){
+    Array.prototype.forEach.call(btns, function(b){ b.disabled = false; });
+    upw.hidden = true;
+    flash('the upload did not get through — nothing was sent to the machine', 'bad');
+  };
+  x.send(f);
+}
+
+$('b-send').onclick = function(){ send(false); };
+$('b-sendgo').onclick = function(){
+  if (!file) return;
+  confirmBox('Send and start?', file.name + ' — the machine begins as soon as it lands.',
+             'Send and start', 'go').then(function(ok){ if (ok) send(true); });
+};
+
+/* ---------- go ---------- */
+showPicked();
+poll(true);
+loadFiles();
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) poll(true); });
+})();
+</script>
+</body>
+</html>
