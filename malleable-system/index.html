@@ -660,7 +660,7 @@ function fromAsk(a){
   const S = {
     q:a.q, arch:a.arch, label:A.label,
     W:Math.round(a.dims.W || A.W), H:Math.round(a.dims.H || A.H), D:Math.round(a.dims.D || A.D),
-    base:A.base, feet:1, cols:1, rows:1, cells:[],
+    base:A.base, feet:1, through:false, cols:1, rows:1, cells:[],
     construction:'dado', slides:'under', back:'full',
     pull:'bar', ctc:128,
     vent:!!(A.vent || a.flags.vent), cable:!!a.flags.cable, adj:true,
@@ -672,6 +672,7 @@ function fromAsk(a){
      is the default: the board is not cut unless the ask counts the
      legs it wants. */
   if(a.nLeg >= 4){ S.base = 'legs'; S.feet = clamp(Math.round(a.nLeg/2), 2, 4); }
+  /* decided again in fromAsk once the width is known, below */
   if(a.flags.plinth) S.base = 'plinth';
   if(a.flags.glass)  S.notes.push('Glass doors were asked for. System cuts slab fronts, so the schedule lists solid ones; a glazed door wants a cope-and-stick frame, which is not sheet work.');
   if(a.flags.lock)   S.notes.push('A lock was asked for. Nothing is bored for it: pick the cylinder first, then the bore goes in the front at the hardware stage.');
@@ -758,6 +759,12 @@ function fromAsk(a){
   }
   if(a.nShelf) for(const row of S.cells) for(const cell of row)
     if(cell.kind === 'open' || cell.kind === 'door') cell.shelves = clamp(a.nShelf, 0, 12);
+
+  /* a deck on legs with nothing under it takes a set past about a
+     metre, so the verticals go down with the ends by default once
+     the piece is that wide. The button in BUILD argues with it. */
+  S.through = S.base === 'legs' && S.cols > 1 && S.W > 1100;
+  if(S.through) S.read.push('the verticals run to the floor too, so the bottom deck spans a bay and not the whole width');
 
   return S;
 }
@@ -934,6 +941,13 @@ function build(S){
     return out;
   };
 
+  /* On legs the bottom deck has nothing under it between the two
+     ends. Past about 1100 mm that is a visible set in a year, so the
+     verticals carry on past the deck to the floor and the deck is
+     cut into the bays between them. Nothing else changes: the top
+     deck still runs over everything and holds the width. */
+  const through = S.base === 'legs' && S.cols > 1 && !!S.through;
+
   /* ── 3.1 the two sides ───────────────────────────────────────────
      Grain runs up. The inside face is up on the table, so the left
      and right are mirrors and are cut as two different parts, not as
@@ -959,6 +973,7 @@ function build(S){
     warn.push(wantFoot*2 + ' feet want more depth than ' + Math.round(S.D) + ' mm gives. ' +
       (nFoot > 1 ? 'Cut as ' + nFoot*2 + '.' : 'The ends are left whole, which is how they stand up.'));
   G.feet = nFoot;
+  G.through = through;
   const notched = nFoot > 1;
   const bites = [];
   if(notched) for(let i = 0; i < nFoot - 1; i++)
@@ -969,8 +984,10 @@ function build(S){
        the end of it is covered by the deck */
     if(S.back === 'full')
       ops.push(groove(drop, S.D - BACK_IN - BACK_GW/2, drop + Hc, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
-    /* the dados for the two decks, stopped short of the front */
-    for(const z of [drop + T/2, drop + Hc - T/2])
+    /* the dados for the two decks, stopped short of the front. With
+       the verticals on the floor the bottom deck arrives in pieces
+       that butt the side instead, so only the top is housed. */
+    for(const z of through ? [drop + Hc - T/2] : [drop + T/2, drop + Hc - T/2])
       ops.push(groove(z, DADO_STOP, z, S.D, DADO_W, DADO_D));
     /* the confirmat clearance holes through the face, into the deck
        edges beyond */
@@ -1042,30 +1059,51 @@ function build(S){
      comes up 18 mm narrow. */
   const deckL = Wint + 2*DADO_D;
   const dx = x => x - (T - DADO_D);               // carcass x into deck-panel x
-  const deckOps = () => {
+  const deckOps = (L, housesVerticals) => {
     const ops = [];
     if(S.back === 'full')
-      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, deckL, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
-    for(const x of [0, deckL - DADO_STOP])
+      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, L, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
+    for(const x of [0, L - DADO_STOP])
       ops.push(pocket(x, 0, x + DADO_STOP, DADO_D, T + 1));
     /* dados where the verticals land */
-    for(let c = 1; c < S.cols; c++)
+    if(housesVerticals) for(let c = 1; c < S.cols; c++)
       ops.push(groove(dx(colX[c][0] - T/2), DADO_STOP, dx(colX[c][0] - T/2), Dclr, DADO_W, DADO_D));
     return ops;
   };
-  const deck = {};
-  for(const which of ['Bottom', 'Top']){
-    const p = P({ name:which + ' deck', kind:'carcass', L:deckL, W:S.D, grain:'length',
-                  band:{ L1:true }, ops:deckOps(), note:'inside face up' });
-    const z0 = which === 'Bottom' ? bh : S.H - T;
-    box(p, T, 0, z0, S.W - T, S.D, z0 + T);
-    deck[which] = p;
+  const deck = {}, deckBot = [];
+  {
+    const p = P({ name:'Top deck', kind:'carcass', L:deckL, W:S.D, grain:'length',
+                  band:{ L1:true }, ops:deckOps(deckL, true), note:'inside face up' });
+    box(p, T, 0, S.H - T, S.W - T, S.D, S.H - T + T);
+    deck.Top = p;
+  }
+  if(through){
+    /* a piece a bay wide, butted between two panels that both run to
+       the floor and confirmatted through them. Every piece is the
+       same piece, which is the point of standing the verticals down. */
+    for(let c = 0; c < S.cols; c++){
+      const p = P({ name:'Bottom deck', kind:'carcass', L:bayW, W:S.D, grain:'length',
+                    band:{ L1:true }, ops:deckOps(bayW, false),
+                    note:'one a bay, butted and screwed through the panels either side' });
+      box(p, colX[c][0], 0, bh, colX[c][1], S.D, bh + T);
+      deckBot.push({ p, x0:colX[c][0], x1:colX[c][1] });
+    }
+    deck.Bottom = deckBot[0].p;
+  } else {
+    const p = P({ name:'Bottom deck', kind:'carcass', L:deckL, W:S.D, grain:'length',
+                  band:{ L1:true }, ops:deckOps(deckL, true), note:'inside face up' });
+    box(p, T, 0, bh, S.W - T, S.D, bh + T);
+    deck.Bottom = p;
+    deckBot.push({ p, x0:T - DADO_D, x1:S.W - T + DADO_D });
   }
   /* a dado in whichever deck or shelf a panel is housed in: x on a
      deck is measured from the left end of the deck, which starts one
      side thickness in from the end of the cabinet */
   const housedIn = (z, x) => {
-    if(Math.abs(z - bh) < T) return { p:deck.Bottom, off:T - DADO_D };
+    if(Math.abs(z - bh) < T){
+      const seg = deckBot.find(s => x >= s.x0 - 1 && x <= s.x1 + 1) || deckBot[0];
+      return { p:seg.p, off:through ? seg.x0 : T - DADO_D };
+    }
     if(Math.abs(z - (S.H - T)) < T + 0.1) return { p:deck.Top, off:T - DADO_D };
     return null;
   };
@@ -1075,14 +1113,37 @@ function build(S){
      side, the part flips about its length, and the second row of
      holes lands on the same grid because the grid is symmetrical
      about the panel. */
-  const vertL = Hint + 2*DADO_D;
-  const vz = z => z - (bh + T - DADO_D);          // carcass z into vertical-panel x
+  /* the panel's own zero: inside the bottom deck's dado normally,
+     on the floor when it is standing on the floor */
+  const vBase = through ? 0 : bh + T - DADO_D;
+  const vertL = S.H - T + DADO_D - vBase;
+  const vz = z => z - vBase;                      // carcass z into vertical-panel x
+  /* a vertical on the floor is cut into feet the same way an end is,
+     over its own depth, which is shallower by the back */
+  let vFoot = Dclr, vGap = 0, vN = 1;
+  if(through && nFoot > 1){
+    vN = nFoot;
+    while(vN > 1){
+      vFoot = Math.min(LEG_FOOT, Math.max(55, (Dclr - 100*(vN - 1))/vN));
+      vGap = (Dclr - vN*vFoot)/(vN - 1);
+      if(vGap >= 100) break;
+      vN--;
+    }
+    if(vN < 2){ vN = 1; vFoot = Dclr; vGap = 0; }
+  }
   for(let c = 1; c < S.cols; c++){
     const ops = [];
     /* the two ends drop into dados in the decks, and the dados stop
-       short of the front, so the ends are notched to suit */
-    ops.push(pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1));
+       short of the front, so the ends are notched to suit. A panel
+       standing on the floor has no dado under it to be notched for;
+       it carries the bottom deck on confirmats instead. */
+    if(!through) ops.push(pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1));
     ops.push(pocket(vertL - DADO_STOP, 0, vertL, DADO_D, DADO_D + 1));
+    if(through){
+      const n = Math.max(2, Math.round(S.D/CONF_PIT));
+      for(let i = 0; i < n; i++)
+        ops.push(bore(vz(bh + T/2), DADO_STOP + 24 + i*(S.D - DADO_STOP - 48)/Math.max(1, n - 1), CONF_CLR, T + 1));
+    }
     for(let r = 1; r < S.rows; r++)
       ops.push(groove(vz(rowZ[r][0] - T/2), DADO_STOP, vz(rowZ[r][0] - T/2), Dclr, DADO_W, DADO_D));
     let pins = 0;
@@ -1101,10 +1162,22 @@ function build(S){
       }
     }
     const p = P({ name:'Vertical ' + c, kind:'carcass', L:vertL, W:Dclr, band:{ L1:true }, ops,
-                  note:'bored both faces, flip about the length' });
+                  note:through
+                    ? 'runs to the floor; bored both faces, flip about the length, screws alternate side to side'
+                    : 'bored both faces, flip about the length' });
+    if(through && vN > 1){
+      p.notch = [];
+      for(let i = 0; i < vN - 1; i++)
+        p.notch.push({ x1:drop, y0:(i + 1)*vFoot + i*vGap, y1:(i + 1)*(vFoot + vGap) });
+    }
     /* the part is longer than this by a dado at each end; what is
        drawn is the clear length, because the rest is inside a deck */
-    box(p, colX[c][0] - T, 0, bh + T, colX[c][0], Dclr, S.H - T);
+    if(!through) box(p, colX[c][0] - T, 0, bh + T, colX[c][0], Dclr, S.H - T);
+    else if(vN > 1){
+      box(p, colX[c][0] - T, 0, bh, colX[c][0], Dclr, S.H - T);
+      for(let i = 0; i < vN; i++)
+        box(p, colX[c][0] - T, i*(vFoot + vGap), 0, colX[c][0], i*(vFoot + vGap) + vFoot, bh);
+    } else box(p, colX[c][0] - T, 0, 0, colX[c][0], Dclr, S.H - T);
   }
 
   /* ── 3.4 the row shelves ─────────────────────────────────────────
@@ -1403,7 +1476,8 @@ function hardware(S, G, parts){
   if(S.pull !== 'none') add('pull', pullBores/2, S.ctc + ' mm centres');
   /* the legs are cut, not bought: all the base takes is something
      under each foot to level it and save the floor */
-  if(S.base === 'legs') add('glide', 2*Math.max(2, G.feet || 1), 'one in each foot');
+  if(S.base === 'legs')
+    add('glide', (2 + (G.through ? S.cols - 1 : 0))*Math.max(2, G.feet || 1), 'one in each foot');
   if(S.base === 'plinth') add('screw30', 16, 'plinth');
   if(S.base === 'wall')   add('screw30', 2*Math.max(2, Math.round(S.W/400)), 'cleat to studs');
 
@@ -1432,8 +1506,10 @@ function checks(S, G, parts, warn){
     if(!fits) warn.push(p.name + ' is ' + Math.round(p.cutL) + ' x ' + Math.round(p.cutW) +
       ' and does not fit a 2440 x 1220 sheet with grain running the right way.');
   }
-  if(S.base === 'legs' && S.W > 1100)
-    warn.push('On legs the bottom deck bridges ' + Math.round(S.W) + ' mm between the two ends with nothing under it. Past 1100 it will take a set: put it on a plinth, or stand a vertical on the floor through the deck.');
+  if(S.base === 'legs' && (G.through ? G.bayW : S.W) > 1100)
+    warn.push('On legs the bottom deck bridges ' + Math.round(G.through ? G.bayW : S.W) +
+      ' mm with nothing under it. Past 1100 it will take a set: put it on a plinth' +
+      (G.through ? ', or add a column.' : ', or stand the verticals on the floor.'));
   /* mass, from 680 kg/m3 birch ply */
   const area = t => sum(parts.filter(p => p.mat === t).map(p => p.cutL*p.cutW*p.qty))/1e6;
   const kg = area('18')*0.018*680 + area('15')*0.015*680 + area('6')*0.006*680;
@@ -2100,6 +2176,8 @@ function buildPanel(){
   addRow('Pull',   [['Bar', 'bar'], ['Edge', 'edge'], ['None', 'none']], () => S.pull, v => S.pull = v);
   if(S.pull === 'bar') numSlider(s3, 'Centres', () => S.ctc, v => S.ctc = v, 64, 480, 16);
   const r2 = el('div', 'grid2');
+  if(S.base === 'legs' && S.cols > 1)
+    button(r2, 'Legs down', () => { S.through = !S.through; resolve(); buildPanel(); refresh(); }, S.through);
   button(r2, 'Pin holes', () => { S.adj = !S.adj; resolve(); buildPanel(); refresh(); }, S.adj);
   button(r2, 'Vents', () => { S.vent = !S.vent; resolve(); buildPanel(); refresh(); }, S.vent);
   button(r2, 'Grommet', () => { S.cable = !S.cable; resolve(); buildPanel(); refresh(); }, S.cable);
@@ -2813,8 +2891,10 @@ function traveller(){
     G.faces.filter(f => f.kind === 'door').length ? 'Plates on the 37 line, hinges clipped on, doors hung, then set the reveals: ' + REV_OUT + ' outside and ' + REV_MID + ' between.' : null,
     S.base === 'plinth' ? 'Plinth together, carcass down on it, screwed up through the bottom deck.' :
     S.base === 'legs' ? ((G.feet || 1) > 1
-      ? 'The sides are the legs. Glides into the feet, levelled on the floor.'
-      : 'The sides are the legs, whole to the floor. Glides at the corners, levelled.') :
+      ? 'The sides are the legs' + (G.through ? ', and so are the verticals' : '') +
+        '. Glides into the feet, levelled on the floor.'
+      : 'The sides are the legs, whole to the floor' + (G.through ? ', and the verticals with them' : '') +
+        '. Glides at the corners, levelled.') :
     S.base === 'wall' ? 'Cleat ripped at 45, half on the carcass, half on the wall into studs, then lift it on.' : null,
     S.litterCol !== undefined ? 'Felt the entry edge, drop the tray floor in, pan in. Check the cat goes in before the client does.' : null,
     'Pulls on, ' + S.ctc + ' centres.'
