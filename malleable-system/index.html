@@ -317,6 +317,12 @@ const REV_OUT  = 1.5;                   // reveal at the outside of a face
 const REV_MID  = 3.0;                   // and between two faces
 const SPAN_MAX = 800.0;                 // 18 mm ply shelf, books, sag under L/300
 const PLINTH_H = 100.0, PLINTH_SET = 75.0;
+/* Legs here are not bought legs. The two end panels simply run past
+   the bottom deck and a notch is bitten out of what is now their
+   bottom edge, so what is left at each end of the panel stands on
+   the floor. It costs no hardware, it cannot rack, and the router
+   cuts it in the same profile pass as the panel it is part of. */
+const LEG_H = 120.0, LEG_FOOT = 90.0;
 const LP_CLEAR = 340.0;                 // a 12 inch sleeve stands in 340
 const LP_PITCH = 320.0;                 // and leans unless divided about every 320
 const CAT_W    = 200.0, CAT_H = 250.0, CAT_R = 50.0, CAT_SILL = 60.0;
@@ -357,6 +363,7 @@ const HW = {
   screw16: { pn:'4 x 16',         name:'Pan head screw, 4 x 16 mm',                    each:0.04 },
   screw30: { pn:'4 x 30',         name:'Pan head screw, 4 x 30 mm',                    each:0.05 },
   leg:     { pn:'H\u00e4fele 637.10.200', name:'Adjustable leg, 100 mm, 150 kg',       each:2.40 },
+  glide:   { pn:'-',              name:'Levelling glide, M8 x 25, felt face',          each:0.95 },
   legclip: { pn:'H\u00e4fele 637.65.100', name:'Plinth clip, pair',                    each:1.30 },
   pull:    { pn:'-',              name:'Pull, bar',                                    each:9.00 },
   rail:    { pn:'H\u00e4fele 802.41.901', name:'Oval wardrobe rail, 30 x 15 mm',       each:0.016, unit:'mm' },
@@ -507,7 +514,7 @@ const FEATS = [
   { k:'wall',    words:['floating','wall mounted','wall-mounted','wall hung','wall-hung','hanging on the wall','mounted'],
     flag:'wall', note:'no base: a French cleat' },
   { k:'legs',    words:['legs','leg','feet','raised','mid century','mid-century'], flag:'legs',
-    note:'levelling legs instead of a plinth' },
+    note:'the end panels run on to the floor and stand on a notched foot' },
   { k:'plinth',  words:['plinth','toe kick','toekick','base','recessed'], flag:'plinth',
     note:'a recessed plinth' },
   { k:'adj',     words:['adjustable','adjust'], flag:'adj', note:'shelves on pins' },
@@ -666,7 +673,7 @@ function fromAsk(a){
      is known, and the overall is the one that follows from it */
   if(a.nBay && a.dims.W === undefined) S.W = Math.round(a.nBay*(A.bay + T) + T);
   if(a.nRow && a.dims.H === undefined && A.grid)
-    S.H = Math.round(a.nRow*(A.bay + T) + T + (A.base === 'plinth' || A.base === 'legs' ? PLINTH_H : 0));
+    S.H = Math.round(a.nRow*(A.bay + T) + T + (A.base === 'plinth' ? PLINTH_H : A.base === 'legs' ? LEG_H : 0));
   const Wint = S.W - 2*T;
   let cols = a.nBay || Math.max(1, Math.round(Wint/A.bay));
   const maxBay = A.fill === 'open' ? SPAN_MAX : 900;
@@ -746,7 +753,7 @@ function fromAsk(a){
 }
 
 function baseHeight(S){
-  return S.base === 'plinth' ? PLINTH_H : S.base === 'legs' ? PLINTH_H : 0;
+  return S.base === 'plinth' ? PLINTH_H : S.base === 'legs' ? LEG_H : 0;
 }
 
 /* ── the geometry ─────────────────────────────────────────────────
@@ -921,32 +928,39 @@ function build(S){
      Grain runs up. The inside face is up on the table, so the left
      and right are mirrors and are cut as two different parts, not as
      a pair. */
+  /* on legs the panel starts at the floor, so everything on it is
+     one leg height further up than it would otherwise be. One map
+     from carcass height to panel length, used by every op below. */
+  const drop = S.base === 'legs' ? LEG_H : 0;
+  const sideL = Hc + drop;
+  const foot = Math.min(LEG_FOOT, Math.max(55, (S.D - 140)/2));
+  const notched = drop > 0 && S.D - 2*foot >= 100;
   const sideOps = (hand) => {
     const ops = [];
     /* the back groove, stopped nowhere: it runs right through, and
        the end of it is covered by the deck */
     if(S.back === 'full')
-      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, Hc, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
+      ops.push(groove(drop, S.D - BACK_IN - BACK_GW/2, drop + Hc, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
     /* the dados for the two decks, stopped short of the front */
-    for(const z of [T/2, Hc - T/2])
+    for(const z of [drop + T/2, drop + Hc - T/2])
       ops.push(groove(z, DADO_STOP, z, S.D, DADO_W, DADO_D));
     /* the confirmat clearance holes through the face, into the deck
        edges beyond */
-    for(const z of [T/2, Hc - T/2]){
+    for(const z of [drop + T/2, drop + Hc - T/2]){
       const n = Math.max(2, Math.round(S.D/CONF_PIT));
       for(let i = 0; i < n; i++)
         ops.push(bore(z, DADO_STOP + 24 + i*(S.D - DADO_STOP - 48)/Math.max(1, n - 1), CONF_CLR, T + 1));
     }
     /* row shelves land in dados too */
     for(let r = 1; r < S.rows; r++)
-      ops.push(groove(rowZ[r][0] - T/2 - bh, DADO_STOP, rowZ[r][0] - T/2 - bh, Dclr, DADO_W, DADO_D));
+      ops.push(groove(rowZ[r][0] - T/2 - bh + drop, DADO_STOP, rowZ[r][0] - T/2 - bh + drop, Dclr, DADO_W, DADO_D));
     /* the pin rows, bay by bay */
     let pins = 0;
     const c = hand === 'L' ? 0 : S.cols - 1;
     for(let r = 0; r < S.rows; r++){
       const cell = S.cells[r][c];
       if(cell.kind === 'open' || cell.kind === 'door' || cell.kind === 'litter')
-        pins += pinRows(ops, rowZ[r][0] - bh, rowZ[r][1] - bh, Dclr, z => z);
+        pins += pinRows(ops, rowZ[r][0] - bh, rowZ[r][1] - bh, Dclr, z => z + drop);
     }
     /* hinge plates for any door hung off this side */
     for(const f of faces){
@@ -954,47 +968,66 @@ function build(S){
       const onThis = (hand === 'L' && f.c === 0 && f.hand === 'L') || (hand === 'R' && f.c === S.cols - 1 && f.hand === 'R');
       if(!onThis) continue;
       for(const hz of hingeZs(f.z0, f.h)){
-        ops.push(bore(hz - bh - 16, SYS_FR, PIN_D, PIN_Z));
-        ops.push(bore(hz - bh + 16, SYS_FR, PIN_D, PIN_Z));
+        ops.push(bore(hz - bh + drop - 16, SYS_FR, PIN_D, PIN_Z));
+        ops.push(bore(hz - bh + drop + 16, SYS_FR, PIN_D, PIN_Z));
       }
     }
     /* and the cat, if the litter bay is at this end */
     if(S.litterCol !== undefined && S.catIn === 'side'){
       const c2 = S.litterCol;
       if((hand === 'L' && c2 === 0) || (hand === 'R' && c2 === S.cols - 1)){
-        const z0 = rowZ[0][0] - bh + CAT_SILL;
+        const z0 = rowZ[0][0] - bh + drop + CAT_SILL;
         ops.push({ t:'cutout', kind:'cat', x0:z0, y0:Dclr/2 - CAT_W/2, x1:z0 + CAT_H, y1:Dclr/2 + CAT_W/2, r:CAT_R });
       }
     }
     return ops;
   };
   for(const hand of ['L', 'R']){
-    const p = P({ name:'Side ' + hand, kind:'carcass', L:Hc, W:S.D, band:{ E1:false, E2:false, L1:true, L2:false },
-                  ops:sideOps(hand), note:'inside face up' });
+    const p = P({ name:'Side ' + hand, kind:'carcass', L:sideL, W:S.D, band:{ E1:false, E2:false, L1:true, L2:false },
+                  ops:sideOps(hand),
+                  note:notched ? 'inside face up; the foot notch comes out in the profile pass'
+                               : 'inside face up' });
+    /* the notch is not an op: it is a bite out of the panel's own
+       outline, so the profile has to walk round it. The two inside
+       corners come out at the cutter radius, which is what the
+       drawing shows. */
+    if(notched) p.notch = { x1:drop, y0:foot, y1:S.D - foot, r:BIT_D/2 };
     const x0 = hand === 'L' ? 0 : S.W - T;
     const cut = p.ops.find(o => o.t === 'cutout');
     if(cut) boxHole(p, { x0, y0:0, z0:bh }, { x1:x0 + T, y1:S.D, z1:S.H },
-                    { a0:cut.y0, a1:cut.y1, b0:bh + cut.x0, b1:bh + cut.x1 }, 'x');
+                    { a0:cut.y0, a1:cut.y1, b0:bh + cut.x0 - drop, b1:bh + cut.x1 - drop }, 'x');
     else box(p, x0, 0, bh, x0 + T, S.D, S.H);
+    if(drop){
+      if(notched){
+        box(p, x0, 0, 0, x0 + T, foot, bh);
+        box(p, x0, S.D - foot, 0, x0 + T, S.D, bh);
+      } else box(p, x0, 0, 0, x0 + T, S.D, bh);
+    }
   }
 
   /* ── 3.2 the decks ───────────────────────────────────────────────
      Top and bottom span between the sides and sit in their dados,
      notched at the front corners where the dado stops. */
+  /* A deck is as long as the clear span plus the two dados it lands
+     in, and its ends are notched where those dados stop short of the
+     front edge. Cut it to the clear span instead and the carcass
+     comes up 18 mm narrow. */
+  const deckL = Wint + 2*DADO_D;
+  const dx = x => x - (T - DADO_D);               // carcass x into deck-panel x
   const deckOps = () => {
     const ops = [];
     if(S.back === 'full')
-      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, Wint, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
-    for(const x of [0, Wint - DADO_STOP])
+      ops.push(groove(0, S.D - BACK_IN - BACK_GW/2, deckL, S.D - BACK_IN - BACK_GW/2, BACK_GW, BACK_GD));
+    for(const x of [0, deckL - DADO_STOP])
       ops.push(pocket(x, 0, x + DADO_STOP, DADO_D, T + 1));
     /* dados where the verticals land */
     for(let c = 1; c < S.cols; c++)
-      ops.push(groove(colX[c][0] - T - T/2, DADO_STOP, colX[c][0] - T - T/2, Dclr, DADO_W, DADO_D));
+      ops.push(groove(dx(colX[c][0] - T/2), DADO_STOP, dx(colX[c][0] - T/2), Dclr, DADO_W, DADO_D));
     return ops;
   };
   const deck = {};
   for(const which of ['Bottom', 'Top']){
-    const p = P({ name:which + ' deck', kind:'carcass', L:Wint, W:S.D, grain:'length',
+    const p = P({ name:which + ' deck', kind:'carcass', L:deckL, W:S.D, grain:'length',
                   band:{ L1:true }, ops:deckOps(), note:'inside face up' });
     const z0 = which === 'Bottom' ? bh : S.H - T;
     box(p, T, 0, z0, S.W - T, S.D, z0 + T);
@@ -1004,8 +1037,8 @@ function build(S){
      deck is measured from the left end of the deck, which starts one
      side thickness in from the end of the cabinet */
   const housedIn = (z, x) => {
-    if(Math.abs(z - bh) < T) return { p:deck.Bottom, off:T };
-    if(Math.abs(z - (S.H - T)) < T + 0.1) return { p:deck.Top, off:T };
+    if(Math.abs(z - bh) < T) return { p:deck.Bottom, off:T - DADO_D };
+    if(Math.abs(z - (S.H - T)) < T + 0.1) return { p:deck.Top, off:T - DADO_D };
     return null;
   };
 
@@ -1041,7 +1074,9 @@ function build(S){
     }
     const p = P({ name:'Vertical ' + c, kind:'carcass', L:vertL, W:Dclr, band:{ L1:true }, ops,
                   note:'bored both faces, flip about the length' });
-    box(p, colX[c][0] - T, 0, bh + T - DADO_D, colX[c][0], Dclr, S.H - T + DADO_D);
+    /* the part is longer than this by a dado at each end; what is
+       drawn is the clear length, because the rest is inside a deck */
+    box(p, colX[c][0] - T, 0, bh + T, colX[c][0], Dclr, S.H - T);
   }
 
   /* ── 3.4 the row shelves ─────────────────────────────────────────
@@ -1051,7 +1086,7 @@ function build(S){
     const p = P({ name:'Fixed shelf R' + r + 'C' + (c+1), kind:'shelf', L:shL, W:Dclr, band:{ L1:true },
                   ops:[pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1),
                        pocket(shL - DADO_STOP, 0, shL, DADO_D, DADO_D + 1)] });
-    box(p, colX[c][0] - DADO_D, 0, rowZ[r][0] - T, colX[c][1] + DADO_D, Dclr, rowZ[r][0]);
+    box(p, colX[c][0], 0, rowZ[r][0] - T, colX[c][1], Dclr, rowZ[r][0]);
   }
 
   /* ── 3.5 what is in each bay ─────────────────────────────────────── */
@@ -1080,7 +1115,7 @@ function build(S){
         const p = P({ name:'Record divider', kind:'shelf', L:divL, W:Dclr - 20, band:{ L1:true },
                       ops:[pocket(0, 0, DADO_STOP, DADO_D, DADO_D + 1),
                            pocket(divL - DADO_STOP, 0, divL, DADO_D, DADO_D + 1)] });
-        box(p, x - T/2, 0, z0 - DADO_D, x + T/2, Dclr - 20, z1 + DADO_D);
+        box(p, x - T/2, 0, z0, x + T/2, Dclr - 20, z1);
         for(const zz of [z0, z1]){
           const host = housedIn(zz === z0 ? zz - T : zz, x);
           if(host) host.p.ops.push(groove(x - host.off, DADO_STOP, x - host.off, Dclr - 20, DADO_W, DADO_D));
@@ -1110,9 +1145,17 @@ function build(S){
       const bandFaces = faces.filter(f => f.kind === 'front' && f.r === r && f.c === c);
       const clrW = x1 - x0;
       const boxW = clrW - (S.slides === 'under' ? 42 : 25.4);
+      /* The box is set out from the OPENING, never from the front.
+         A full overlay front runs up over the deck above it, and a
+         box that followed it would run into the deck with it. Each
+         drawer gets an equal slot of the opening: the runner takes
+         the space under the box, and a hand's worth is left over
+         it so the box can come out without fouling the one above. */
+      const under = S.slides === 'under' ? 13 : 6, over = 6;
+      const slotH = clearH/bandFaces.length;
       bandFaces.forEach((f, i) => {
-        const boxH = clamp(Math.min(f.h - 24, clearH - 30), 60, 300);
-        const zb = f.z0 + 16;
+        const zb = z0 + i*slotH + under;
+        const boxH = clamp(Math.min(f.h - 24, slotH - under - over), 60, 300);
         drawers.push({ r, c, i, boxW, boxH, len:slide, z:zb, x:x0 + (clrW - boxW)/2, kind:cell.kind });
         const sideP = P({ name:'Drawer side', kind:'drawer', L:slide, W:boxH, mat:'15', qty:2,
           band:{ L1:true },
@@ -1128,7 +1171,7 @@ function build(S){
         box(endP, x0 + (clrW - boxW)/2 + DRW_T, 2 + slide - DRW_T, zb, x0 + (clrW + boxW)/2 - DRW_T, 2 + slide, zb + boxH);
         const btL = endL + 14, btW = slide - 2*DRW_T + 14;
         const btP = P({ name:'Drawer bottom', kind:'drawer', L:btL, W:btW, mat:'6', grain:'free', band:{} });
-        box(btP, x0 + (clrW - boxW)/2 + DRW_T - 7, 2 + DRW_T - 7, zb + DRW_GUP, x0 + (clrW + boxW)/2 - DRW_T + 7, 2 + slide - DRW_T + 7, zb + DRW_GUP + DRW_BT);
+        box(btP, x0 + (clrW - boxW)/2 + DRW_T, 2 + DRW_T, zb + DRW_GUP, x0 + (clrW + boxW)/2 - DRW_T, 2 + slide - DRW_T, zb + DRW_GUP + DRW_BT);
       });
       if(cell.kind === 'file'){
         const clear = Math.min(boxW - 2*DRW_T, slide - 2*DRW_T);
@@ -1218,8 +1261,8 @@ function build(S){
     if(S.cable) ops.push(bore(bw/2, bhh*0.3, 60, BACK_T + 1));
     const p = P({ name:'Back', kind:'back', L:bw, W:bhh, mat:'6', grain:'free', band:{}, ops,
                   note:'in the groove all round' });
-    box(p, T - (BACK_GD - 1), S.D - BACK_IN - BACK_GW, bh + T - (BACK_GD - 1),
-          S.W - T + (BACK_GD - 1), S.D - BACK_IN - BACK_GW + BACK_T, S.H - T + (BACK_GD - 1), 'back');
+    box(p, T, S.D - BACK_IN - BACK_GW, bh + T,
+          S.W - T, S.D - BACK_IN - BACK_GW + BACK_T, S.H - T, 'back');
     if(bw > SHEET_L - 2*EDGEGAP || bhh > SHEET_W - 2*EDGEGAP)
       warn.push('The back is ' + Math.round(bw) + ' x ' + Math.round(bhh) + ' and will not nest on a 2440 x 1220 sheet. Split it on a vertical and screw the joint to that panel, or buy a 3050 sheet.');
   }
@@ -1244,9 +1287,16 @@ function build(S){
     }
   }
   if(S.base === 'wall'){
-    const cl = P({ name:'French cleat', kind:'base', L:Wint - 4, W:120, qty:2,
-                   band:{}, note:'ripped 45\u00b0 down the middle after cutting: one half on the wall, one on the carcass' });
-    box(cl, T + 2, S.D - BACK_IN - BACK_GW - T, S.H - T - 140, S.W - T - 2, S.D - BACK_IN - BACK_GW, S.H - T - 20);
+    /* One board, ripped at 45. The half that goes up stays whole and
+       screws to the wall; the half that goes down is crosscut at the
+       verticals, because a cleat cannot pass through a panel - which
+       is also why it is drawn bay by bay and not as one length. */
+    const cl = P({ name:'French cleat', kind:'base', L:Wint - 4, W:120, qty:1, band:{},
+                   note:'rip 45\u00b0 down its length: the wall half stays whole, the carcass half is ' +
+                        'crosscut into ' + S.cols + (S.cols === 1 ? ' piece' : ' pieces') + ', one a bay' });
+    const yb = S.D - BACK_IN - BACK_GW;
+    for(let c = 0; c < S.cols; c++)
+      box(cl, colX[c][0] + 2, yb - T, S.H - T - 140, colX[c][1] - 2, yb, S.H - T - 20);
   }
 
   /* ── 3.9 the same part twice is one line ─────────────────────────── */
@@ -1323,11 +1373,9 @@ function hardware(S, G, parts){
   add('filerail', files, 'file drawers');
 
   if(S.pull !== 'none') add('pull', pullBores/2, S.ctc + ' mm centres');
-  if(S.base === 'legs'){
-    const n = 4 + 2*Math.max(0, Math.round(S.W/900) - 1);
-    add('leg', n, 'under the bottom deck');
-    add('legclip', 2, 'toe board');
-  }
+  /* the legs are cut, not bought: all the base takes is something
+     under each foot to level it and save the floor */
+  if(S.base === 'legs') add('glide', 4, 'one in each foot');
   if(S.base === 'plinth') add('screw30', 16, 'plinth');
   if(S.base === 'wall')   add('screw30', 2*Math.max(2, Math.round(S.W/400)), 'cleat to studs');
 
@@ -1356,6 +1404,8 @@ function checks(S, G, parts, warn){
     if(!fits) warn.push(p.name + ' is ' + Math.round(p.cutL) + ' x ' + Math.round(p.cutW) +
       ' and does not fit a 2440 x 1220 sheet with grain running the right way.');
   }
+  if(S.base === 'legs' && S.W > 1100)
+    warn.push('On legs the bottom deck bridges ' + Math.round(S.W) + ' mm between the two ends with nothing under it. Past 1100 it will take a set: put it on a plinth, or stand a vertical on the floor through the deck.');
   /* mass, from 680 kg/m3 birch ply */
   const area = t => sum(parts.filter(p => p.mat === t).map(p => p.cutL*p.cutW*p.qty))/1e6;
   const kg = area('18')*0.018*680 + area('15')*0.015*680 + area('6')*0.006*680;
@@ -1765,8 +1815,11 @@ function nestSVG(){
          (sh.used*100).toFixed(0) + '% USED' + (sh.over ? ' \u00b7 OVERSIZE' : '') + '</text>';
     for(const it of sh.items){
       const x = ox + it.x*k, y = oy + it.y*k, w = it.L*k, h = it.W*k;
-      s += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) +
-           '" height="' + h.toFixed(1) + '" fill="none" stroke="' + ink + '" stroke-width="1.1"/>';
+      const pp = it.it.p;
+      const pts = outlineOf(pp, pp.cutL, pp.cutW)
+        .map(q => mapPt(it, q[0], q[1]))
+        .map(q => (ox + q[0]*k).toFixed(1) + ',' + (oy + q[1]*k).toFixed(1)).join(' ');
+      s += '<polygon points="' + pts + '" fill="none" stroke="' + ink + '" stroke-width="1.1"/>';
       /* the holes, where they actually are, because a nest that does
          not show them is a nest of rectangles and not of parts. The
          same map the DXF and the G-code use, so the three cannot
@@ -2167,6 +2220,26 @@ function refresh(){
    readers.
    ══════════════════════════════════════════════════════════════════ */
 const mapPt = (it, x, y) => it.rot ? [it.x + (it.it.p.cutW - y), it.y + x] : [it.x + x, it.y + y];
+
+/* A part is a rectangle unless something has been bitten out of its
+   edge, and then the drawing, the DXF and the G-code all have to
+   agree about where the bite is. One loop, walked anticlockwise from
+   the near corner, answers all three. */
+function outlineOf(p, L, W){
+  const n = p.notch;
+  if(!n) return [[0, 0], [0, W], [L, W], [L, 0]];
+  return [[0, 0], [0, n.y0], [n.x1, n.y0], [n.x1, n.y1], [0, n.y1], [0, W], [L, W], [L, 0]];
+}
+/* the same loop, offset by the cutter radius into the air on every
+   side, which is where the centre of the cutter has to travel. An
+   inside corner is left at the cutter radius because no cutter can
+   do better than itself. */
+function cutPathOf(p, L, W, r){
+  const n = p.notch;
+  if(!n) return [[-r, -r], [-r, W + r], [L + r, W + r], [L + r, -r]];
+  return [[-r, -r], [-r, n.y0 + r], [n.x1 - r, n.y0 + r], [n.x1 - r, n.y1 - r],
+          [-r, n.y1 - r], [-r, W + r], [L + r, W + r], [L + r, -r]];
+}
 const stamp = () => {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
@@ -2234,7 +2307,11 @@ function dxfFor(sheet, idx){
   for(const it of sheet.items){
     const p = it.it.p;
     const C = (x, y) => mapPt(it, x, y);
-    s += rect('OUTLINE', it.x, it.y, it.x + it.L, it.y + it.W);
+    const ol = outlineOf(p, p.cutL, p.cutW);
+    for(let i = 0; i < ol.length; i++){
+      const a = C(ol[i][0], ol[i][1]), b = C(ol[(i + 1) % ol.length][0], ol[(i + 1) % ol.length][1]);
+      s += line('OUTLINE', a[0], a[1], b[0], b[1]);
+    }
     s += text('TEXT', it.x + 6, it.y + 6, 9, p.id + (p.qty > 1 ? '.' + it.it.inst : '') + ' ' + p.name);
     for(const o of p.ops){
       if(o.t === 'bore'){
@@ -2414,17 +2491,17 @@ function ncFor(sheet, idx){
   const depth = t - ONION;
   const passes = Math.ceil(depth/PASS_Z);
   for(const it of sheet.items){
-    const r = BIT_D/2;
-    const x0 = it.x - r, y0 = it.y - r, x1 = it.x + it.L + r, y1 = it.y + it.W + r;
-    o('(part ' + it.it.p.id + (it.it.p.qty > 1 ? '.' + it.it.inst : '') + ' ' + it.it.p.name + ')');
+    const r = BIT_D/2, p = it.it.p;
+    const path = cutPathOf(p, p.cutL, p.cutW, r).map(q => mapPt(it, q[0], q[1]));
+    o('(part ' + p.id + (p.qty > 1 ? '.' + it.it.inst : '') + ' ' + p.name +
+      (p.notch ? ' - foot notch in the outline' : '') + ')');
     for(let i = 1; i <= passes; i++){
       const z = -Math.min(depth, i*PASS_Z);
-      o('G0 X' + f3(x0) + ' Y' + f3(y0));
+      o('G0 X' + f3(path[0][0]) + ' Y' + f3(path[0][1]));
       o('G1 Z' + f3(z) + ' F' + PLUNGE);
-      o('G1 X' + f3(x0) + ' Y' + f3(y1) + ' F' + FEED);
-      o('G1 X' + f3(x1) + ' Y' + f3(y1));
-      o('G1 X' + f3(x1) + ' Y' + f3(y0));
-      o('G1 X' + f3(x0) + ' Y' + f3(y0));
+      for(let j = 1; j < path.length; j++)
+        o('G1 X' + f3(path[j][0]) + ' Y' + f3(path[j][1]) + (j === 1 ? ' F' + FEED : ''));
+      o('G1 X' + f3(path[0][0]) + ' Y' + f3(path[0][1]));
       o('G0 Z' + f3(SAFE_Z));
     }
   }
@@ -2699,7 +2776,7 @@ function traveller(){
     G.drawers.length ? 'Runners on the 37 line, boxes together, fronts on with two 4 x 30 through the box.' : null,
     G.faces.filter(f => f.kind === 'door').length ? 'Plates on the 37 line, hinges clipped on, doors hung, then set the reveals: ' + REV_OUT + ' outside and ' + REV_MID + ' between.' : null,
     S.base === 'plinth' ? 'Plinth together, carcass down on it, screwed up through the bottom deck.' :
-    S.base === 'legs' ? 'Legs in, levelled, toe board clipped on.' :
+    S.base === 'legs' ? 'The sides are the legs. Glides into the feet, levelled on the floor.' :
     S.base === 'wall' ? 'Cleat ripped at 45, half on the carcass, half on the wall into studs, then lift it on.' : null,
     S.litterCol !== undefined ? 'Felt the entry edge, drop the tray floor in, pan in. Check the cat goes in before the client does.' : null,
     'Pulls on, ' + S.ctc + ' centres.'
