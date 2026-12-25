@@ -514,7 +514,7 @@ const FEATS = [
   { k:'wall',    words:['floating','wall mounted','wall-mounted','wall hung','wall-hung','hanging on the wall','mounted'],
     flag:'wall', note:'no base: a French cleat' },
   { k:'legs',    words:['legs','leg','feet','raised','mid century','mid-century'], flag:'legs',
-    note:'the end panels run on to the floor and stand on a notched foot' },
+    note:'the end panels run on to the floor' },
   { k:'plinth',  words:['plinth','toe kick','toekick','base','recessed'], flag:'plinth',
     note:'a recessed plinth' },
   { k:'adj',     words:['adjustable','adjust'], flag:'adj', note:'shelves on pins' },
@@ -602,6 +602,10 @@ function parseAsk(raw){
   const nDoor   = countOf(['doors?']);
   const nBay    = countOf(['bays?', 'cubes?', 'cubbies', 'compartments?', 'sections?', 'columns?']) || nWide;
   const nShelf  = countOf(['shelves', 'shelf']);
+  /* "four legs" is a description of the foot, not of the base. The
+     panel end is whole unless a number says how many feet it stands
+     on, and then half of them are at each end. */
+  const nLeg    = countOf(['legs?', 'feet']);
   const nRow    = countOf(['rows?', 'tiers?', 'levels?']) || nHigh;
 
   /* features */
@@ -632,8 +636,10 @@ function parseAsk(raw){
     dropped.push('no cabinet named, so it was taken as a ' + ARCH[arch].label.toLowerCase());
   }
 
+  if(nLeg >= 4) read.push(nLeg + ' feet, so ' + (nLeg/2 === Math.round(nLeg/2) ? nLeg/2 : Math.round(nLeg/2)) +
+                          ' at each end and the rest of the panel cut away between them');
   return { q:String(raw || '').trim(), arch, archWord, dims, feats, flags,
-           nDrawer, nDoor, nBay, nShelf, nRow, read, dropped };
+           nDrawer, nDoor, nBay, nShelf, nRow, nLeg, read, dropped };
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -654,7 +660,7 @@ function fromAsk(a){
   const S = {
     q:a.q, arch:a.arch, label:A.label,
     W:Math.round(a.dims.W || A.W), H:Math.round(a.dims.H || A.H), D:Math.round(a.dims.D || A.D),
-    base:A.base, cols:1, rows:1, cells:[],
+    base:A.base, feet:1, cols:1, rows:1, cells:[],
     construction:'dado', slides:'under', back:'full',
     pull:'bar', ctc:128,
     vent:!!(A.vent || a.flags.vent), cable:!!a.flags.cable, adj:true,
@@ -662,6 +668,10 @@ function fromAsk(a){
   };
   if(a.flags.wall)   S.base = 'wall';
   if(a.flags.legs)   S.base = 'legs';
+  /* feet per end. One is a whole panel standing on the floor, which
+     is the default: the board is not cut unless the ask counts the
+     legs it wants. */
+  if(a.nLeg >= 4){ S.base = 'legs'; S.feet = clamp(Math.round(a.nLeg/2), 2, 4); }
   if(a.flags.plinth) S.base = 'plinth';
   if(a.flags.glass)  S.notes.push('Glass doors were asked for. System cuts slab fronts, so the schedule lists solid ones; a glazed door wants a cope-and-stick frame, which is not sheet work.');
   if(a.flags.lock)   S.notes.push('A lock was asked for. Nothing is bored for it: pick the cylinder first, then the bore goes in the front at the hardware stage.');
@@ -933,8 +943,26 @@ function build(S){
      from carcass height to panel length, used by every op below. */
   const drop = S.base === 'legs' ? LEG_H : 0;
   const sideL = Hc + drop;
-  const foot = Math.min(LEG_FOOT, Math.max(55, (S.D - 140)/2));
-  const notched = drop > 0 && S.D - 2*foot >= 100;
+  /* The end panel runs to the floor whole. It is cut into feet only
+     when the ask counts them, and then the feet are even along the
+     depth with a gap between that no cutter has to squeeze into. */
+  const wantFoot = drop > 0 ? clamp(Math.round(S.feet || 1), 1, 4) : 1;
+  let nFoot = wantFoot, foot = S.D, gap = 0;
+  while(nFoot > 1){
+    foot = Math.min(LEG_FOOT, Math.max(55, (S.D - 100*(nFoot - 1))/nFoot));
+    gap = (S.D - nFoot*foot)/(nFoot - 1);
+    if(gap >= 100) break;
+    nFoot--;
+  }
+  if(nFoot < 2){ nFoot = 1; foot = S.D; gap = 0; }
+  if(wantFoot > nFoot)
+    warn.push(wantFoot*2 + ' feet want more depth than ' + Math.round(S.D) + ' mm gives. ' +
+      (nFoot > 1 ? 'Cut as ' + nFoot*2 + '.' : 'The ends are left whole, which is how they stand up.'));
+  G.feet = nFoot;
+  const notched = nFoot > 1;
+  const bites = [];
+  if(notched) for(let i = 0; i < nFoot - 1; i++)
+    bites.push({ x1:drop, y0:(i + 1)*foot + i*gap, y1:(i + 1)*(foot + gap) });
   const sideOps = (hand) => {
     const ops = [];
     /* the back groove, stopped nowhere: it runs right through, and
@@ -985,23 +1013,23 @@ function build(S){
   for(const hand of ['L', 'R']){
     const p = P({ name:'Side ' + hand, kind:'carcass', L:sideL, W:S.D, band:{ E1:false, E2:false, L1:true, L2:false },
                   ops:sideOps(hand),
-                  note:notched ? 'inside face up; the foot notch comes out in the profile pass'
+                  note:notched ? 'inside face up; the ' + (nFoot - 1 === 1 ? 'foot notch comes' : 'foot notches come') +
+                                 ' out in the profile pass'
                                : 'inside face up' });
     /* the notch is not an op: it is a bite out of the panel's own
        outline, so the profile has to walk round it. The two inside
        corners come out at the cutter radius, which is what the
        drawing shows. */
-    if(notched) p.notch = { x1:drop, y0:foot, y1:S.D - foot, r:BIT_D/2 };
+    if(notched) p.notch = bites;
     const x0 = hand === 'L' ? 0 : S.W - T;
     const cut = p.ops.find(o => o.t === 'cutout');
     if(cut) boxHole(p, { x0, y0:0, z0:bh }, { x1:x0 + T, y1:S.D, z1:S.H },
                     { a0:cut.y0, a1:cut.y1, b0:bh + cut.x0 - drop, b1:bh + cut.x1 - drop }, 'x');
     else box(p, x0, 0, bh, x0 + T, S.D, S.H);
     if(drop){
-      if(notched){
-        box(p, x0, 0, 0, x0 + T, foot, bh);
-        box(p, x0, S.D - foot, 0, x0 + T, S.D, bh);
-      } else box(p, x0, 0, 0, x0 + T, S.D, bh);
+      if(notched) for(let i = 0; i < nFoot; i++)
+        box(p, x0, i*(foot + gap), 0, x0 + T, i*(foot + gap) + foot, bh);
+      else box(p, x0, 0, 0, x0 + T, S.D, bh);
     }
   }
 
@@ -1375,7 +1403,7 @@ function hardware(S, G, parts){
   if(S.pull !== 'none') add('pull', pullBores/2, S.ctc + ' mm centres');
   /* the legs are cut, not bought: all the base takes is something
      under each foot to level it and save the floor */
-  if(S.base === 'legs') add('glide', 4, 'one in each foot');
+  if(S.base === 'legs') add('glide', 2*Math.max(2, G.feet || 1), 'one in each foot');
   if(S.base === 'plinth') add('screw30', 16, 'plinth');
   if(S.base === 'wall')   add('screw30', 2*Math.max(2, Math.round(S.W/400)), 'cleat to studs');
 
@@ -2063,6 +2091,9 @@ function buildPanel(){
     s3.appendChild(r);
   };
   addRow('Base',   [['Plinth', 'plinth'], ['Legs', 'legs'], ['Floor', 'floor'], ['Wall', 'wall']], () => S.base, v => S.base = v);
+  if(S.base === 'legs')
+    addRow('Feet', [['Panel', 1], ['4', 2], ['6', 3], ['8', 4]],
+           () => clamp(Math.round(S.feet || 1), 1, 4), v => S.feet = v);
   addRow('Joint',  [['Dado', 'dado'], ['Dowel', 'dowel']], () => S.construction, v => S.construction = v);
   addRow('Runner', [['Under', 'under'], ['Ball', 'ball']], () => S.slides, v => S.slides = v);
   addRow('Back',   [['6 mm', 'full'], ['None', 'none']], () => S.back, v => S.back = v);
@@ -2226,19 +2257,24 @@ const mapPt = (it, x, y) => it.rot ? [it.x + (it.it.p.cutW - y), it.y + x] : [it
    agree about where the bite is. One loop, walked anticlockwise from
    the near corner, answers all three. */
 function outlineOf(p, L, W){
-  const n = p.notch;
-  if(!n) return [[0, 0], [0, W], [L, W], [L, 0]];
-  return [[0, 0], [0, n.y0], [n.x1, n.y0], [n.x1, n.y1], [0, n.y1], [0, W], [L, W], [L, 0]];
+  const ns = p.notch;
+  if(!ns || !ns.length) return [[0, 0], [0, W], [L, W], [L, 0]];
+  const pts = [[0, 0]];
+  for(const n of ns) pts.push([0, n.y0], [n.x1, n.y0], [n.x1, n.y1], [0, n.y1]);
+  pts.push([0, W], [L, W], [L, 0]);
+  return pts;
 }
 /* the same loop, offset by the cutter radius into the air on every
    side, which is where the centre of the cutter has to travel. An
    inside corner is left at the cutter radius because no cutter can
    do better than itself. */
 function cutPathOf(p, L, W, r){
-  const n = p.notch;
-  if(!n) return [[-r, -r], [-r, W + r], [L + r, W + r], [L + r, -r]];
-  return [[-r, -r], [-r, n.y0 + r], [n.x1 - r, n.y0 + r], [n.x1 - r, n.y1 - r],
-          [-r, n.y1 - r], [-r, W + r], [L + r, W + r], [L + r, -r]];
+  const ns = p.notch;
+  if(!ns || !ns.length) return [[-r, -r], [-r, W + r], [L + r, W + r], [L + r, -r]];
+  const pts = [[-r, -r]];
+  for(const n of ns) pts.push([-r, n.y0 + r], [n.x1 - r, n.y0 + r], [n.x1 - r, n.y1 - r], [-r, n.y1 - r]);
+  pts.push([-r, W + r], [L + r, W + r], [L + r, -r]);
+  return pts;
 }
 const stamp = () => {
   const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -2494,7 +2530,7 @@ function ncFor(sheet, idx){
     const r = BIT_D/2, p = it.it.p;
     const path = cutPathOf(p, p.cutL, p.cutW, r).map(q => mapPt(it, q[0], q[1]));
     o('(part ' + p.id + (p.qty > 1 ? '.' + it.it.inst : '') + ' ' + p.name +
-      (p.notch ? ' - foot notch in the outline' : '') + ')');
+      (p.notch && p.notch.length ? ' - foot ' + (p.notch.length === 1 ? 'notch' : 'notches') + ' in the outline' : '') + ')');
     for(let i = 1; i <= passes; i++){
       const z = -Math.min(depth, i*PASS_Z);
       o('G0 X' + f3(path[0][0]) + ' Y' + f3(path[0][1]));
@@ -2776,7 +2812,9 @@ function traveller(){
     G.drawers.length ? 'Runners on the 37 line, boxes together, fronts on with two 4 x 30 through the box.' : null,
     G.faces.filter(f => f.kind === 'door').length ? 'Plates on the 37 line, hinges clipped on, doors hung, then set the reveals: ' + REV_OUT + ' outside and ' + REV_MID + ' between.' : null,
     S.base === 'plinth' ? 'Plinth together, carcass down on it, screwed up through the bottom deck.' :
-    S.base === 'legs' ? 'The sides are the legs. Glides into the feet, levelled on the floor.' :
+    S.base === 'legs' ? ((G.feet || 1) > 1
+      ? 'The sides are the legs. Glides into the feet, levelled on the floor.'
+      : 'The sides are the legs, whole to the floor. Glides at the corners, levelled.') :
     S.base === 'wall' ? 'Cleat ripped at 45, half on the carcass, half on the wall into studs, then lift it on.' : null,
     S.litterCol !== undefined ? 'Felt the entry edge, drop the tray floor in, pan in. Check the cat goes in before the client does.' : null,
     'Pulls on, ' + S.ctc + ' centres.'
