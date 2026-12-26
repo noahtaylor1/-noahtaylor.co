@@ -643,6 +643,132 @@ function parseAsk(raw){
 }
 
 /* ══════════════════════════════════════════════════════════════════
+   1b · THE SECOND READER
+   The table above is the reader that is always there: no network,
+   no key, no cost, the same answer every time. It knows 18 cabinets
+   and about 230 words, and when the ask is outside that it says so
+   and builds a plain cabinet.
+
+   A model is a second reader for exactly that case. It is not
+   allowed to design anything: it fills in the same ticket the table
+   fills in, out of the same vocabulary, which is handed to it from
+   the tables themselves so the two can never drift apart. Every
+   field it returns is checked against the vocabulary and clamped
+   before it reaches the solver, and anything it says that is not in
+   the vocabulary is reported as dropped rather than quietly built.
+   The geometry, the hardware and the G-code never see it.
+
+   So the chain is: the table answers at once and the drawing is on
+   screen; if a model is reachable it reads the same sentence again
+   and the page re-solves if it found more. Nothing waits on it,
+   nothing breaks without it, and the files stay byte for byte
+   reproducible because the solver is still the only thing that
+   makes them.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* A worker that holds the API key. Empty here: the page itself can
+   hold no key, so on a site this points at an endpoint of yours -
+   ask-worker.js next to this file is one, ready to deploy. Inside a
+   Claude artifact the page asks the host instead and needs neither. */
+const ASK_URL = '';
+
+const CELL_KINDS = ['door', 'drawers', 'open', 'litter', 'record', 'hang', 'file'];
+
+const vocab = () => ({
+  arch:  Object.keys(ARCH),
+  feats: FEATS.filter(f => f.bay).map(f => f.k),
+  flags: [...new Set(FEATS.filter(f => !f.bay).map(f => f.flag))]
+});
+
+function planPrompt(q){
+  const v = vocab();
+  return [
+    'You are the order desk of a CNC plywood cabinet shop. Read the request and fill in a work ticket.',
+    'A solver downstream works out every dimension, joint, hole and hardware item; you only say what is',
+    'being asked for, in the shop\'s own vocabulary. Answer with this JSON and nothing else:',
+    '',
+    '{"arch":string,"W":number|null,"H":number|null,"D":number|null,"bays":number|null,"rows":number|null,',
+    ' "drawers":number|null,"shelves":number|null,"legs":number|null,"base":"plinth"|"legs"|"floor"|"wall"|null,',
+    ' "feats":string[],"cells":string[][]|null,"note":string}',
+    '',
+    'arch is one of: ' + v.arch.join(' '),
+    'feats is any of: ' + v.feats.concat(v.flags).join(' '),
+    'cells is the bay layout if the request implies one, bottom row first, each bay one of: ' + CELL_KINDS.join(' '),
+    '  its width must equal bays and its height rows. Null when the request does not place anything.',
+    'W H D are millimetres. Convert inches and feet. Null for any the request leaves open.',
+    'legs is a count only if the request counts them, else null.',
+    'note is one short line naming anything asked for that is not in this vocabulary, "" if nothing.',
+    'Never carry an idea by picking a feature that does not mean it. Put it in note instead.',
+    '',
+    'Request: ' + q
+  ].join('\n');
+}
+
+/* the host inside a Claude artifact, if this is one */
+const SAMPLE_P = (self.claude && self.claude.use)
+  ? self.claude.use('sample').catch(() => null) : Promise.resolve(null);
+let HAS_MODEL = !!ASK_URL;
+SAMPLE_P.then(s => { if(s) HAS_MODEL = true; });
+
+function translate(q){
+  if(ASK_URL){
+    const v = vocab();
+    return fetch(ASK_URL, { method:'POST', headers:{ 'content-type':'application/json' },
+                            body:JSON.stringify({ q, vocab:{ arch:v.arch, feats:v.feats.concat(v.flags),
+                                                             cells:CELL_KINDS } }) })
+      .then(r => r.ok ? r.json() : null).catch(() => null);
+  }
+  return SAMPLE_P.then(s => s ? s.json(planPrompt(q), { cache:true }) : null).catch(() => null);
+}
+
+/* Everything the model says passes through here, and nothing else
+   does. A field that is not in the vocabulary, or not a number
+   where a number belongs, is dropped and said out loud. */
+function applyPlan(a, plan){
+  if(!plan || typeof plan !== 'object') return a;
+  const v = vocab(), said = [], lost = [];
+  const num = (x, lo, hi) => (typeof x === 'number' && isFinite(x) && x >= lo && x <= hi) ? Math.round(x) : null;
+
+  if(typeof plan.arch === 'string' && ARCH[plan.arch] && plan.arch !== a.arch){
+    a.arch = plan.arch; said.push('a ' + ARCH[plan.arch].label.toLowerCase());
+  }
+  for(const k of ['W', 'H', 'D']){
+    const n = num(plan[k], 150, 3600);
+    if(n !== null && a.dims[k] === undefined){ a.dims[k] = n; said.push(k + ' ' + n); }
+  }
+  const counts = [['bays', 'nBay', 24], ['rows', 'nRow', 12], ['drawers', 'nDrawer', 24],
+                  ['shelves', 'nShelf', 12], ['legs', 'nLeg', 8]];
+  for(const [key, field, hi] of counts){
+    const n = num(plan[key], 1, hi);
+    if(n !== null && !a[field]){ a[field] = n; said.push(n + ' ' + key); }
+  }
+  if(plan.base === 'plinth' || plan.base === 'legs' || plan.base === 'wall'){
+    a.flags[plan.base] = true; said.push('on a ' + plan.base);
+  }
+  if(Array.isArray(plan.feats)) for(const f of plan.feats){
+    if(v.feats.indexOf(f) >= 0){ if(!a.feats[f]){ a.feats[f] = true; said.push(f); } }
+    else if(v.flags.indexOf(f) >= 0){ if(!a.flags[f]){ a.flags[f] = true; said.push(f); } }
+    else lost.push(String(f).slice(0, 24));
+  }
+  if(Array.isArray(plan.cells) && plan.cells.length && plan.cells.every(r => Array.isArray(r) && r.length)){
+    const w = plan.cells[0].length;
+    const ok = plan.cells.length <= 12 && w <= 24 &&
+               plan.cells.every(r => r.length === w && r.every(k => CELL_KINDS.indexOf(k) >= 0));
+    if(ok){
+      a.cells = plan.cells;
+      a.nBay = a.nBay || w;
+      a.nRow = a.nRow || plan.cells.length;
+      said.push('a ' + w + ' by ' + plan.cells.length + ' layout');
+    } else lost.push('a bay layout this version cannot read');
+  }
+  if(typeof plan.note === 'string' && plan.note.trim()) lost.push(plan.note.trim().slice(0, 120));
+
+  if(said.length) a.read.push('read again by a model, which added: ' + said.join(', '));
+  for(const l of lost) a.dropped.push(l);
+  return a;
+}
+
+/* ══════════════════════════════════════════════════════════════════
    2 · THE SOLVE
    The parse becomes a cabinet here, and from here down nothing is
    guessed. The cabinet is a grid: columns divided by full-height
@@ -739,6 +865,17 @@ function fromAsk(a){
     for(const cell of bottom) if(cell.kind === 'door') cell.kind = 'open';
   if(a.feats.door && !a.feats.drawers && !a.feats.litter && A.fill !== 'door')
     for(const cell of bottom) if(cell.kind === 'open') cell.kind = 'door';
+
+  /* a layout the second reader named, if it fits the grid that the
+     width and the archetype have already settled on */
+  if(a.cells && a.cells.length === S.rows && a.cells[0].length === S.cols){
+    for(let r = 0; r < S.rows; r++) for(let c = 0; c < S.cols; c++) S.cells[r][c].kind = a.cells[r][c];
+    S.litterCol = undefined;
+    for(let c = 0; c < S.cols; c++) if(S.cells[0][c].kind === 'litter') S.litterCol = c;
+  } else if(a.cells){
+    S.dropped.push('a ' + a.cells[0].length + ' by ' + a.cells.length +
+      ' bay layout, which does not fit the ' + S.cols + ' by ' + S.rows + ' this width makes');
+  }
 
   /* drawer counts. The ask may say how many in total; spread them
      over the drawer bays and let the remainder fall to the left. */
@@ -2019,8 +2156,8 @@ function resolve(){
 }
 let SHOWFACE = true;
 
-function generate(q){
-  const a = parseAsk(q);
+function generate(q, plan){
+  const a = applyPlan(parseAsk(q), plan);
   S = fromAsk(a);
   if(S.litterCol !== undefined) S.catIn = (S.litterCol === 0 || S.litterCol === S.cols - 1) ? 'side' : 'door';
   CAM.zoom = 1; CAM.panx = 0; CAM.pany = 0; EXPLODE = 0;
@@ -3074,17 +3211,36 @@ const chips = document.getElementById('chips');
 for(const t of EXAMPLES.slice(0, 3)){
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'chip'; b.textContent = t;
-  b.addEventListener('click', () => { document.getElementById('q').value = t; ask(t); });
+  b.addEventListener('click', () => { document.getElementById('q').value = t; ask(t, true); });
   chips.appendChild(b);
 }
-function ask(q){
+/* The table answers now and the drawing is up. A model, if there is
+   one, reads the same sentence again and the page re-solves only if
+   the answer is still the one on screen and nobody has touched a
+   control since: a second reader is not allowed to undo your hand. */
+let LASTQ = '', SNAP = '';
+function ask(q, byUser){
+  LASTQ = q;
   generate(q);
+  SNAP = JSON.stringify(S);
   try{ history.replaceState(null, '', '#' + encodeURIComponent(q)); }catch(_){}
+  if(!byUser || !HAS_MODEL) return;
+  say('asking the model\u2026');
+  const done = note => { if(q === LASTQ) say(note); };
+  translate(q).then(plan => {
+    if(q !== LASTQ) return;
+    if(!plan) return done('no answer from the model - the table\u2019s reading stands');
+    if(JSON.stringify(S) !== SNAP) return done('the model answered, but you had already moved something');
+    generate(q, plan);
+    const changed = JSON.stringify(S) !== SNAP;
+    SNAP = JSON.stringify(S);
+    done(changed ? 'read again by the model' : 'the model read it the same way');
+  }, () => done('no answer from the model - the table\u2019s reading stands'));
 }
 document.getElementById('ask').addEventListener('submit', e => {
   e.preventDefault();
   const q = document.getElementById('q').value.trim();
-  ask(q || document.getElementById('q').placeholder);
+  ask(q || document.getElementById('q').placeholder, true);
 });
 
 const first = decodeURIComponent((location.hash || '').replace(/^#/, '')) ||
