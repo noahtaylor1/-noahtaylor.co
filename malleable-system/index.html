@@ -373,6 +373,9 @@ const HW = {
   catgrom: { pn:'-',              name:'Cat entry liner, 3 mm felt, self-adhesive',    each:4.00 },
   pan:     { pn:'-',              name:'Litter pan, high-side, 480 x 380 x 240',       each:28.00 },
   filerail:{ pn:'H\u00e4fele 263.15.700', name:'Hanging file rail, cut to length, pair',each:7.50 },
+  bolt:    { pn:'M8 x 60',        name:'Connector bolt, M8 x 60, hex drive',           each:0.55 },
+  barrel:  { pn:'M8 cross dowel',  name:'Barrel nut, 10 x 14 mm, M8 thread',            each:0.35 },
+  felt:    { pn:'-',              name:'Felt pad, 25 mm, self-adhesive',               each:0.10 },
   band:    { pn:'-',              name:'Edgeband, 1 mm ABS, pre-glued',                each:0.90, unit:'m' },
   sheet:   { pn:'-',              name:'Plywood, 18 mm, 2440 x 1220',                  each:95.00, unit:'sheet' },
   sheet6:  { pn:'-',              name:'Plywood, 6 mm, 2440 x 1220',                   each:42.00, unit:'sheet' },
@@ -458,7 +461,19 @@ const ARCH = {
   shoe:      { W:900,  H:1000, D:350, base:'plinth', bay:450, fill:'door',    label:'Shoe cabinet' },
   filing:    { W:900,  H:740,  D:600, base:'plinth', bay:450, fill:'file',    label:'Filing cabinet', drawers:2 },
   hutch:     { W:1200, H:1900, D:400, base:'plinth', bay:600, fill:'door',    label:'Hutch' },
-  island:    { W:1800, H:900,  D:700, base:'plinth', bay:600, fill:'door',    label:'Island' }
+  island:    { W:1800, H:900,  D:700, base:'plinth', bay:600, fill:'door',    label:'Island' },
+
+  /* Not boxes. Each of these has its own solve in 3B, its own
+     joinery and its own checks, and every part still comes off the
+     same 18 mm sheet as the cabinets above. */
+  dining:    { W:1800, H:740,  D:900,  base:'legs', chassis:'table', over:120, label:'Dining table' },
+  worktable: { W:1600, H:740,  D:700,  base:'legs', chassis:'table', over:80,  label:'Work table' },
+  sidetable: { W:450,  H:500,  D:450,  base:'legs', chassis:'table', over:40,  label:'Side table' },
+  chair:     { W:440,  H:820,  D:480,  base:'legs', chassis:'chair', seat:440, label:'Chair' },
+  stool:     { W:380,  H:460,  D:340,  base:'legs', chassis:'chair', seat:460, noback:true, label:'Stool' },
+  barstool:  { W:400,  H:760,  D:380,  base:'legs', chassis:'chair', seat:760, noback:true, label:'Bar stool' },
+  bed:       { W:1436, H:900,  D:2018, base:'legs', chassis:'bed',  size:'double', label:'Bed' },
+  daybed:    { W:936,  H:800,  D:2036, base:'legs', chassis:'bed',  size:'single', foot:true, footH:800, label:'Daybed' }
 };
 
 /* Words to archetypes. The right-hand side is the key above; the
@@ -481,6 +496,15 @@ const WORDS = [
   ['bench',      'bench'],     ['entry bench','bench'], ['mudroom','bench'],
   ['shoe',       'shoe'],      ['boot','shoe'],
   ['filing',     'filing'],    ['file cabinet','filing'], ['files','filing'],
+  ['dining table','dining'],   ['dining','dining'], ['kitchen table','dining'], ['table','dining'],
+  ['work table', 'worktable'], ['worktable','worktable'], ['writing table','worktable'],
+  ['trestle',    'worktable'], ['workbench','worktable'],
+  ['side table', 'sidetable'], ['end table','sidetable'], ['lamp table','sidetable'],
+  ['chair',      'chair'],     ['dining chair','chair'], ['side chair','chair'],
+  ['stool',      'stool'],     ['footstool','stool'], ['step stool','stool'],
+  ['bar stool',  'barstool'],  ['barstool','barstool'], ['counter stool','barstool'],
+  ['bed',        'bed'],       ['bed frame','bed'], ['platform bed','bed'], ['bedframe','bed'],
+  ['daybed',     'daybed'],    ['day bed','daybed'], ['guest bed','daybed'],
   ['filing cabinet','filing'],  ['file drawers','filing'], ['flat file','filing'],
   ['storage cabinet','cabinet'],['media cabinet','console'], ['record cabinet','console'],
   ['shoe cabinet','shoe'],      ['bedside table','nightstand'], ['tv stand','console'],
@@ -606,6 +630,14 @@ function parseAsk(raw){
      panel end is whole unless a number says how many feet it stands
      on, and then half of them are at each end. */
   const nLeg    = countOf(['legs?', 'feet']);
+  /* a count of the piece itself. Which noun it was counting matters:
+     "two chairs and a table" is two chairs, and whichever of the two
+     this page ends up building, it is not two tables. */
+  let nUnit = null, unitWord = null;
+  for(const n of ['chairs', 'stools', 'tables', 'beds', 'benches', 'pieces', 'units', 'sets', 'of them']){
+    const v = countOf([n]);
+    if(v && (nUnit === null || n === 'of them')){ nUnit = v; unitWord = n; }
+  }
   const nRow    = countOf(['rows?', 'tiers?', 'levels?']) || nHigh;
 
   /* features */
@@ -639,7 +671,7 @@ function parseAsk(raw){
   if(nLeg >= 4) read.push(nLeg + ' feet, so ' + (nLeg/2 === Math.round(nLeg/2) ? nLeg/2 : Math.round(nLeg/2)) +
                           ' at each end and the rest of the panel cut away between them');
   return { q:String(raw || '').trim(), arch, archWord, dims, feats, flags,
-           nDrawer, nDoor, nBay, nShelf, nRow, nLeg, read, dropped };
+           nDrawer, nDoor, nBay, nShelf, nRow, nLeg, nUnit, unitWord, read, dropped };
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -781,10 +813,64 @@ function applyPlan(a, plan){
      z  0 at the floor, running up to H
    ══════════════════════════════════════════════════════════════════ */
 
+/* Not a box: the chassis decides its own figures, and the grid, the
+   bays and the faces never come into it. */
+function fromAskFrame(a, A){
+  const S = {
+    q:a.q, arch:a.arch, label:A.label, chassis:A.chassis,
+    W:Math.round(a.dims.W || A.W), H:Math.round(a.dims.H || A.H), D:Math.round(a.dims.D || A.D),
+    base:'legs', feet:2, through:false, cols:1, rows:1, cells:[],
+    construction:'dado', slides:'under', back:A.noback ? 'none' : 'full',
+    pull:'none', ctc:128, vent:false, cable:!!a.flags.cable, adj:false,
+    notes:[], read:a.read.slice(), dropped:a.dropped.slice(), feats:a.feats, flags:a.flags
+  };
+  if(a.nLeg >= 3) S.feet = clamp(Math.round(a.nLeg/2), 1, 4);
+  /* the count only counts if it was counting this */
+  const NOUN = { chair:'chairs', stool:'stools', barstool:'stools', dining:'tables',
+                 worktable:'tables', sidetable:'tables', bed:'beds', daybed:'beds' };
+  const mine = a.unitWord === 'of them' || a.unitWord === 'pieces' ||
+               a.unitWord === 'units' || a.unitWord === 'sets' || NOUN[a.arch] === a.unitWord;
+  S.qty = clamp(Math.round(mine ? (a.nUnit || 1) : 1), 1, 24);
+  if(S.qty > 1) S.read.push(S.qty + ' of them, cut as one nest');
+  if(a.nUnit && !mine)
+    S.dropped.push(a.nUnit + ' ' + a.unitWord + ', which is a different piece: ask for it on its own and it gets its own nest');
+
+  if(A.chassis === 'table'){
+    S.over = A.over;
+    S.read.push('a top on two end panels with an apron between them, which is what keeps the top flat');
+  }
+
+  if(A.chassis === 'chair'){
+    S.seat = A.seat;
+    if(a.dims.H === undefined && A.noback) S.H = S.seat;
+    if(a.dims.H !== undefined && A.noback) S.seat = S.H;
+    S.read.push('two slab sides with the seat housed into both and rails front and back');
+  }
+
+  if(A.chassis === 'bed'){
+    let size = A.size;
+    for(const [w, k] of MATT_WORDS) if((' ' + S.q.toLowerCase()).indexOf(' ' + w) >= 0){ size = k; break; }
+    const m = MATT[size];
+    S.size = size;
+    S.foot = !!A.foot;
+    S.footH = A.footH;
+    S.deck = 300;
+    S.railD = 250;
+    if(a.dims.W === undefined) S.W = m.W + 2*T;
+    if(a.dims.D === undefined) S.D = m.L + T + (S.foot ? T : 0);
+    if(a.dims.H === undefined) S.H = A.H;
+    S.read.push('sized round a ' + m.label + ' mattress, which is the opening between the rails');
+  }
+
+  S.label = A.label;
+  return S;
+}
+
 function fromAsk(a){
   const A = ARCH[a.arch];
+  if(A.chassis) return fromAskFrame(a, A);
   const S = {
-    q:a.q, arch:a.arch, label:A.label,
+    q:a.q, arch:a.arch, label:A.label, chassis:'box',
     W:Math.round(a.dims.W || A.W), H:Math.round(a.dims.H || A.H), D:Math.round(a.dims.D || A.D),
     base:A.base, feet:1, through:false, cols:1, rows:1, cells:[],
     construction:'dado', slides:'under', back:'full',
@@ -1018,11 +1104,11 @@ const DADO_STOP= 12.0;
 const CONF_CLR = 7.0;                   // confirmat clearance, in the face
 const CONF_PIT = 96.0;                  // and roughly every 96 along a joint
 
-function build(S){
-  const G = geom(S);
-  const parts = [], boxes = [], warn = [];
-  const { bh, Hc, Wint, Hint, Dclr, bayW, rowH, colX, rowZ, faces, slide } = G;
-
+/* ── the bench ───────────────────────────────────────────────────
+   Every chassis below cuts with the same hands: P files a part, box
+   places a solid in the model, and bore/groove/pocket are the three
+   things the router does. Nothing here knows what is being built. */
+function shop(parts, boxes){
   const P = o => { parts.push(Object.assign({ qty:1, mat:'18', grain:'length', band:{}, ops:[], place:[] }, o)); return parts[parts.length-1]; };
   const bore = (x, y, d, z, face) => ({ t:'bore', x, y, d, z, face:face || 'A' });
   const groove = (x0, y0, x1, y1, w, z, face) => ({ t:'groove', x0, y0, x1, y1, w, z, face:face || 'A' });
@@ -1033,11 +1119,7 @@ function build(S){
   /* a cut-through panel is four pieces round the hole: a and b are
      the two in-plane axes, named in the order the caller passes */
   const boxHole = (p, lo, hi, hole, thin, kind) => {
-    const A = thin === 'x' ? 'y' : 'x', B = 'z';
-    const mk = (o) => {
-      const q = Object.assign({}, lo, hi, o);
-      box(p, q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, kind);
-    };
+    const A = thin === 'x' ? 'y' : 'x';
     const base = { x0:lo.x0, y0:lo.y0, z0:lo.z0, x1:hi.x1, y1:hi.y1, z1:hi.z1 };
     const put = (o) => { const q = Object.assign({}, base, o); box(p, q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, kind); };
     put({ z1:hole.b0 });
@@ -1050,6 +1132,51 @@ function build(S){
       put({ z0:hole.b0, z1:hole.b1, x0:hole.a1 });
     }
   };
+  return { P, bore, groove, pocket, box, deco, boxHole };
+}
+
+/* ── the last bench pass ─────────────────────────────────────────
+   The same part cut twice is one line on the list, the lines are
+   numbered, the banding is measured and the cut size comes off the
+   finished size. Then the hardware is counted and the piece is
+   checked. Every chassis ends here. */
+function finish(S, G, parts, boxes, warn){
+  const bykey = new Map();
+  for(const p of parts){
+    const key = [p.name, Math.round(p.L*10), Math.round(p.W*10), p.mat, JSON.stringify(p.ops)].join('|');
+    if(bykey.has(key)){
+      const q = bykey.get(key);
+      q.qty += p.qty;
+      q.place = q.place.concat(p.place);
+    } else bykey.set(key, p);
+  }
+  const list = [...bykey.values()];
+  /* Four chairs is one design and four of everything, cut together.
+     That is where one thickness pays: the offcut from one side panel
+     is the seat of the next, because it is the same board. */
+  const mult = Math.max(1, Math.round(S.qty || 1));
+  if(mult > 1) for(const p of list) p.qty *= mult;
+  const order = { carcass:0, shelf:1, face:2, drawer:3, back:4, base:5 };
+  list.sort((a, b) => ((order[a.kind] === undefined ? 6 : order[a.kind]) - (order[b.kind] === undefined ? 6 : order[b.kind])) || (b.L*b.W - a.L*a.W));
+  list.forEach((p, i) => {
+    p.id = String(i + 1).padStart(2, '0');
+    p.bandM = ((p.band.L1 ? p.L : 0) + (p.band.L2 ? p.L : 0) + (p.band.E1 ? p.W : 0) + (p.band.E2 ? p.W : 0))*p.qty/1000;
+    p.cutL = p.L - (p.band.E1 ? BAND_T : 0) - (p.band.E2 ? BAND_T : 0);
+    p.cutW = p.W - (p.band.L1 ? BAND_T : 0) - (p.band.L2 ? BAND_T : 0);
+  });
+
+  const hw = hardware(S, G, list);
+  checks(S, G, list, warn);
+  return { S, G, parts:list, boxes, hw, warn };
+}
+
+function build(S){
+  if(CHASSIS[S.chassis]) return CHASSIS[S.chassis](S);
+  const G = geom(S);
+  const parts = [], boxes = [], warn = [];
+  const { bh, Hc, Wint, Hint, Dclr, bayW, rowH, colX, rowZ, faces, slide } = G;
+
+  const { P, bore, groove, pocket, box, deco, boxHole } = shop(parts, boxes);
 
   /* ── where the system holes go ───────────────────────────────────
      Two lines up the panel, 37 in from the front edge and 37 in from
@@ -1537,30 +1664,392 @@ function build(S){
       box(cl, colX[c][0] + 2, yb - T, S.H - T - 140, colX[c][1] - 2, yb, S.H - T - 20);
   }
 
-  /* ── 3.9 the same part twice is one line ─────────────────────────── */
-  const bykey = new Map();
-  for(const p of parts){
-    const key = [p.name, Math.round(p.L*10), Math.round(p.W*10), p.mat, JSON.stringify(p.ops)].join('|');
-    if(bykey.has(key)){
-      const q = bykey.get(key);
-      q.qty += p.qty;
-      q.place = q.place.concat(p.place);
-    } else bykey.set(key, p);
-  }
-  const list = [...bykey.values()];
-  const order = { carcass:0, shelf:1, face:2, drawer:3, back:4, base:5 };
-  list.sort((a, b) => (order[a.kind] - order[b.kind]) || (b.L*b.W - a.L*a.W));
-  list.forEach((p, i) => {
-    p.id = String(i + 1).padStart(2, '0');
-    p.bandM = ((p.band.L1 ? p.L : 0) + (p.band.L2 ? p.L : 0) + (p.band.E1 ? p.W : 0) + (p.band.E2 ? p.W : 0))*p.qty/1000;
-    p.cutL = p.L - (p.band.E1 ? BAND_T : 0) - (p.band.E2 ? BAND_T : 0);
-    p.cutW = p.W - (p.band.L1 ? BAND_T : 0) - (p.band.L2 ? BAND_T : 0);
-  });
-
-  const hw = hardware(S, G, list);
-  checks(S, G, list, warn);
-  return { S, G, parts:list, boxes, hw, warn };
+  /* ── 3.9 to the bench pass ──────────────────────────────────────── */
+  return finish(S, G, parts, boxes, warn);
 }
+
+
+/* ══════════════════════════════════════════════════════════════════
+   3B · THE OTHER CHASSIS
+   Everything above this line is a box of bays, and a cabinet is the
+   only thing a box of bays can be. A table, a chair and a bed are
+   not boxes. Each gets its own solve and its own parts here, and all
+   of them come back through the same bench pass: one part list, one
+   nest, one G-code, one hardware pull.
+
+   What they share with the carcass, and with each other, is the
+   stock. One thickness, 18 mm, every part off the same sheet. No
+   6 mm back, no 15 mm drawer side, no solid edging: a shop that buys
+   one board can cut any of these, and every offcut from one piece
+   is stock for the next. That is the whole reason the line is drawn
+   where it is.
+
+   And one rule carries across all four: a panel that stands on the
+   floor stands on two feet, not on its whole bottom edge. A floor is
+   never flat. A bite out of the bottom edge is cut in the same
+   profile pass as the panel, costs nothing, and is why none of these
+   rock.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* One bite out of the bottom edge leaves a foot at each end. More
+   than two feet only if the panel is deep enough to keep 100 mm of
+   air between them, because a 40 mm gap is a dirt trap, not a gap. */
+function footBites(depth, drop, want){
+  let n = clamp(Math.round(want || 2), 1, 4), foot = depth, gap = 0;
+  while(n > 1){
+    foot = Math.min(LEG_FOOT, Math.max(55, (depth - 100*(n - 1))/n));
+    gap = (depth - n*foot)/(n - 1);
+    if(gap >= 100) break;
+    n--;
+  }
+  if(n < 2) return { n:1, foot:depth, gap:0, bites:[] };
+  const bites = [];
+  for(let i = 0; i < n - 1; i++)
+    bites.push({ x1:drop, y0:(i + 1)*foot + i*gap, y1:(i + 1)*(foot + gap) });
+  return { n, foot, gap, bites };
+}
+
+/* Draw a panel that stands on feet: one body above the bite, and a
+   foot at each end below it. Axis tells which way the panel runs. */
+function standing(box, p, fb, drop, a0, a1, b0, b1, zTop, axis){
+  if(!fb.bites.length){ box(p, a0, b0, 0, a1, b1, zTop); return; }
+  box(p, a0, b0, drop, a1, b1, zTop);
+  for(let i = 0; i < fb.n; i++){
+    const f0 = i*(fb.foot + fb.gap), f1 = f0 + fb.foot;
+    if(axis === 'y') box(p, a0, b0 + f0, 0, a1, b0 + f1, drop);
+    else             box(p, a0 + f0, b0, 0, a0 + f1, b1, drop);
+  }
+}
+
+/* The fields every chassis has to hand back, so that the view, the
+   drawing, the nest and the checks never have to ask what they are
+   looking at. */
+function frameG(S, extra){
+  return Object.assign({
+    kind:S.chassis, bh:0, Wint:S.W - 2*T, Hint:S.H - 2*T, Dclr:S.D,
+    bayW:S.W - 2*T, rowH:S.H, colX:[[T, S.W - T]], rowZ:[[0, S.H]],
+    faces:[], drawers:[], slide:0, feet:2, through:false
+  }, extra);
+}
+
+/* ── TABLE ────────────────────────────────────────────────────────
+   A top, two panel ends, and the two aprons that stop the top from
+   bending between them. The aprons are not decoration: an 18 mm top
+   on its own takes a set at about 900 mm of span, and the apron is
+   what turns the top and the two ends into one beam. Its depth comes
+   off the span, which is why a 2400 table has a deeper rail under it
+   than a 1200 one, and why a wide enough top gets a third end panel
+   instead of a deeper rail that still would not hold it.
+   ──────────────────────────────────────────────────────────────── */
+function buildTable(S){
+  const parts = [], boxes = [], warn = [];
+  const { P, bore, groove, box } = shop(parts, boxes);
+
+  const IN = 30;                                        // ends held in from front and back
+  const OH = clamp(S.over === undefined ? 80 : S.over, 0, Math.max(0, (S.W - 420)/2));
+  const legW = Math.max(180, S.D - 2*IN);               // how deep an end panel is
+  const legH = S.H - T;                                 // the top sits on top of it
+  const clear0 = S.W - 2*OH - 2*T;                      // clear between the outer ends
+
+  /* How deep the apron has to be is arithmetic, not taste. An 18 mm
+     apron d deep is a beam: under 100 kg spread over the top, half
+     of it on each apron, it deflects 5PL^3/384EI, and plywood at
+     7 GPa holds L/500 out to L = 1.8 d^1.5. That is the figure
+     below. The knee argues the other way, because every millimetre
+     of apron is a millimetre off the 620 a seated person needs, so
+     the apron goes as deep as the knee allows and no deeper - and
+     when that still will not hold the span, another end panel goes
+     in rather than a rail nobody can sit under. */
+  const apSpan = d => 1.8*Math.pow(d, 1.5);
+  const kneeCap = S.H > 700 ? Math.max(70, legH - 580) : 170;
+  const steps = [90, 100, 120, 140, 170].filter(d => d <= kneeCap);
+  if(!steps.length) steps.push(Math.max(70, Math.round(kneeCap)));
+  let apD = steps[0], nEnd = 2;
+  const spanOf = () => (clear0 - (nEnd - 2)*T)/(nEnd - 1);
+  while(spanOf() > apSpan(apD)){
+    const next = steps.find(d => d > apD);
+    if(next !== undefined) apD = next;
+    else if(nEnd < 4) nEnd++;
+    else break;
+  }
+  const bay = spanOf();
+  const apMax = apSpan(apD);
+  const drop = clamp(Math.round(legH*0.12), 60, 110);
+  const fb = footBites(legW, drop, S.feet);
+  const endX = [];
+  for(let i = 0; i < nEnd; i++)
+    endX.push(nEnd === 2 || i !== 1 ? (i === 0 ? OH : S.W - OH - T) : (S.W - T)/2);
+  endX.sort((a, b) => a - b);
+  const apX0 = OH + T, apX1 = S.W - OH - T;
+  const apZ = legH - apD, apY = [IN, S.D - IN - T];
+
+  /* the top, machined face down: every dado it carries is on its
+     underside, which is also the face that never gets looked at */
+  const topOps = [];
+  for(const x of endX) topOps.push(groove(x + T/2, DADO_STOP, x + T/2, S.D - DADO_STOP, DADO_W, DADO_D));
+  for(const y of apY)  topOps.push(groove(apX0, y + T/2, apX1, y + T/2, DADO_W, DADO_D));
+  for(const x of endX) for(const dy of [IN + 60, S.D - IN - 60])
+    topOps.push(bore(x + T/2, dy, CONF_CLR, T + 1));
+  const nAp = Math.max(2, Math.round((apX1 - apX0)/400));
+  for(const y of apY) for(let i = 0; i < nAp; i++)
+    topOps.push(bore(apX0 + 60 + i*(apX1 - apX0 - 120)/Math.max(1, nAp - 1), y + T/2, CONF_CLR, T + 1));
+  const top = P({ name:'Top', kind:'carcass', L:S.W, W:S.D,
+                  band:{ L1:true, L2:true, E1:true, E2:true }, ops:topOps });
+  box(top, 0, 0, S.H - T, S.W, S.D, S.H);
+
+  /* the ends. Part x runs up from the floor, part y back from the
+     front edge of the panel, which is where the apron bolts land. */
+  for(let i = 0; i < nEnd; i++){
+    const outer = i === 0 || i === nEnd - 1;
+    const ops = [];
+    if(outer) for(const a of [0, 1]){
+      const yc = a === 0 ? T/2 : legW - T/2;
+      for(const f of [1/3, 2/3]) ops.push(bore(legH - apD*f, yc, CONF_CLR, T + 1));
+    }
+    const p = P({ name:nEnd === 3 && !outer ? 'Centre end' : 'End panel', kind:'carcass',
+                  L:legH, W:legW, band:{ L1:true, L2:true, E1:true },
+                  notch:fb.bites.slice(), ops });
+    standing(box, p, fb, drop, endX[i], endX[i] + T, IN, IN + legW, legH, 'y');
+  }
+
+  /* the aprons. The middle end panel, if there is one, is screwed to
+     them through their faces: two a side into its edge. */
+  for(const y of apY){
+    const ops = [];
+    if(nEnd === 3) for(const f of [1/3, 2/3])
+      ops.push(bore(endX[1] + T/2 - apX0, apD*f, CONF_CLR, T + 1));
+    const p = P({ name:'Apron', kind:'shelf', L:apX1 - apX0, W:apD, band:{ L1:true }, ops });
+    box(p, apX0, y, apZ, apX1, y + T, legH);
+  }
+
+  const G = frameG(S, { feet:fb.n, footCount:nEnd*fb.n, ends:nEnd, apD, bay,
+                        over:OH, legH, bayW:bay });
+
+  if(S.H > 620 && legH - apD < 620)
+    warn.push('There is ' + Math.round(legH - apD) + ' mm of knee under the apron, and a seated person wants 620. The span needs that much rail, so take the top up ' + Math.round(620 - (legH - apD)) + ' mm or narrow it.');
+  if(bay > apMax)
+    warn.push('The top spans ' + Math.round(bay) + ' mm between ends on a ' + Math.round(apD) + ' mm apron, which holds ' + Math.round(apMax) + '. It will take a set: narrow it, or raise the top so a deeper rail fits under it.');
+  if(OH > 400)
+    warn.push('The top flies ' + Math.round(OH) + ' mm past the end panel. Past 400 it dips when somebody leans on the corner.');
+  if(S.D - 2*IN - 2*T > 900)
+    warn.push('The top is unsupported across ' + Math.round(S.D - 2*IN - 2*T) + ' mm front to back. An 18 mm panel flexes there under a point load: a cross rail at each end panel takes it out.');
+  return finish(S, G, parts, boxes, warn);
+}
+
+/* ── CHAIR ────────────────────────────────────────────────────────
+   Two slab sides, a seat between them, a rail at the front and one
+   at the back, and a lumbar panel above the seat. Every part is a
+   rectangle, which is what makes it a sheet-goods chair and also
+   what makes the back upright: a tilted back needs a dado run at an
+   angle across the face, which a 3-axis router can cut, but which
+   nothing in this page can draw yet.
+
+   The numbers are not styling. 440 mm to the top of the seat, 400 to
+   420 deep, a lumbar panel starting 170 above the seat: those are
+   the anthropometrics every dining chair in production sits inside.
+   The seat itself is not a worry - 18 mm ply over a 400 mm span
+   under a 100 kg load runs at about 5 MPa, a sixth of what the panel
+   takes - so the joints are what get the screws.
+   ──────────────────────────────────────────────────────────────── */
+function buildChair(S){
+  const parts = [], boxes = [], warn = [];
+  const { P, bore, groove, box } = shop(parts, boxes);
+
+  const seatZ = clamp(Math.round(S.seat || 440), 300, 800);
+  const seatD = clamp(Math.round(S.D*0.85), 260, 520);
+  const seatY = 20;                                     // back from the front edge
+  const clear = S.W - 2*T;                              // between the sides
+  const inner = clear + 2*DADO_D;                       // parts run into both dados
+  const hasBack = S.back !== 'none' && S.H > seatZ + 260;
+  const lumbZ = seatZ + 170;
+  const railD = 90, railZ = seatZ - T - railD;
+  const drop = clamp(Math.round(S.D*0.18), 55, 110);
+  const fb = footBites(S.D, drop, S.feet);
+  /* a seat this high is a perch, and a perch without a footrest is
+     a seat nobody sits on twice */
+  const perch = !hasBack && seatZ >= 560;
+  const restZ = perch ? Math.round(seatZ*0.3) : 0;
+
+  /* the two sides, mirror images, so one part line and two places */
+  for(let i = 0; i < 2; i++){
+    const ops = [
+      groove(seatZ - T/2, seatY, seatZ - T/2, seatY + seatD, DADO_W, DADO_D),
+      groove(railZ, seatY, railZ + railD, seatY, DADO_W, DADO_D),
+      groove(railZ, S.D - seatY, railZ + railD, S.D - seatY, DADO_W, DADO_D)
+    ];
+    if(hasBack) ops.push(groove(lumbZ, S.D - T/2, S.H, S.D - T/2, DADO_W, DADO_D));
+    if(perch) ops.push(groove(restZ, seatY + T/2, restZ + 80, seatY + T/2, DADO_W, DADO_D));
+    for(const z of [seatZ - T/2 - 60, seatZ - T/2 + 0, seatZ - T/2 + 60])
+      ops.push(bore(z, seatY + seatD/2, CONF_CLR, T + 1));
+    const p = P({ name:'Side', kind:'carcass', L:S.H, W:S.D,
+                  band:{ L1:true, L2:true, E1:true }, notch:fb.bites.slice(), ops });
+    const x = i === 0 ? 0 : S.W - T;
+    standing(box, p, fb, drop, x, x + T, 0, S.D, S.H, 'y');
+  }
+
+  /* the parts between the sides are longer than what is drawn by a
+     dado at each end, because the rest of them is inside a side */
+  const seat = P({ name:'Seat', kind:'shelf', L:inner, W:seatD, band:{ L1:true, L2:true } });
+  box(seat, T, seatY, seatZ - T, S.W - T, seatY + seatD, seatZ);
+
+  for(const [nm, y] of [['Front rail', seatY], ['Back rail', S.D - seatY - T]]){
+    const p = P({ name:nm, kind:'shelf', L:inner, W:railD, band:{ L1:true } });
+    box(p, T, y, railZ, S.W - T, y + T, railZ + railD);
+  }
+
+  if(hasBack){
+    const p = P({ name:'Lumbar panel', kind:'shelf', L:inner, W:S.H - lumbZ,
+                  band:{ L1:true } });
+    box(p, T, S.D - T, lumbZ, S.W - T, S.D, S.H);
+  }
+
+  if(perch){
+    const p = P({ name:'Footrest', kind:'shelf', L:inner, W:80, band:{ L1:true },
+                  note:'housed both ends, ' + restZ + ' mm off the floor' });
+    box(p, T, seatY, restZ, S.W - T, seatY + T, restZ + 80);
+  }
+
+  const G = frameG(S, { feet:fb.n, footCount:2*fb.n, seatZ, seatD, bayW:clear });
+
+  if(!perch && (seatZ < 400 || seatZ > 480))
+    warn.push('The seat is ' + seatZ + ' mm off the floor. A dining chair sits between 430 and 460; a stool at a 900 counter wants 620 and at a 1050 bar 760.');
+  if(perch && (seatZ < 600 || seatZ > 790))
+    warn.push('A stool with no back at ' + seatZ + ' mm is between heights: 620 for a 900 counter, 760 for a 1050 bar.');
+  if(hasBack && seatD < 350) warn.push('The seat is ' + Math.round(seatD) + ' mm front to back. Under 350 it perches: deepen the piece.');
+  if(hasBack && clear < 380) warn.push('There is ' + Math.round(clear) + ' mm between the sides. A chair wants 400 clear at the hips, 420 if anybody is going to sit in it for dinner.');
+  if(hasBack && S.H - lumbZ < 160)
+    warn.push('The lumbar panel comes out ' + Math.round(S.H - lumbZ) + ' mm tall. Under 160 it is a line across your back, not a rest: take the piece higher.');
+  if(!hasBack && S.H > seatZ + 40)
+    warn.push('The sides run ' + Math.round(S.H - seatZ) + ' mm past the seat with nothing between them up there. Either a lumbar panel goes in or the sides stop at the seat.');
+  if(hasBack)
+    warn.push('The back is upright, because every part here is a rectangle cut flat. For a chair to lounge in, the back wants 10 to 15 degrees, which is an angled dado and not in this version.');
+  return finish(S, G, parts, boxes, warn);
+}
+
+/* ── BED ──────────────────────────────────────────────────────────
+   A headboard that runs to the floor, two side rails bolted to it,
+   a ledger down the inside of each rail, and slats across. The
+   mattress decides every figure: the clear opening is the mattress,
+   not a number anybody picked.
+
+   The rail is the part people get wrong. An 18 mm panel 250 mm deep
+   carrying half of two sleepers over 2030 mm runs at under 2 MPa and
+   deflects less than a millimetre - it is a beam, and a deep enough
+   one. The slats are the part that actually fails: 90 mm wide and
+   18 thick, spanning a 1530 mm queen, they run at about 14 MPa,
+   which is where ply starts to creep. That is the whole argument for
+   a centre rail, and it is why one goes in at 1350 and not at an
+   arbitrary "queen and over".
+
+   Bolts, not screws: a bed has to leave the room it was built in.
+   ──────────────────────────────────────────────────────────────── */
+function buildBed(S){
+  const parts = [], boxes = [], warn = [];
+  const { P, bore, groove, box } = shop(parts, boxes);
+
+  const mw = S.W - 2*T, ml = S.D - T - (S.foot ? T : 0);
+  const deck = clamp(Math.round(S.deck || 300), 150, 520);
+  const railD = clamp(Math.round(S.railD || 250), 150, 400);
+  const railTop = deck + 60, railZ = railTop - railD;
+  const headH = S.H, footH = S.foot ? clamp(Math.round(S.footH || 450), deck + 80, headH) : 0;
+  const mid = mw >= 1350;
+  const drop = 90;
+  const fbH = footBites(T, 0, 1);                        // the headboard stands on its ends
+  const slatW = 90, gapMax = 75;
+  const nSlat = Math.max(3, Math.ceil((ml - slatW)/(slatW + gapMax)) + 1);
+  const pitch = (ml - slatW)/(nSlat - 1);
+
+  /* headboard and footboard: panels the full width, bored for the
+     bolts that the rails hang on */
+  const bolts = [railTop - 60, railZ + 60];
+  const endPanel = (nm, z1, y0) => {
+    const ops = [];
+    for(const x of [T/2, S.W - T/2]) for(const z of bolts) if(z < z1 - 40) ops.push(bore(x, z, 9, T + 1));
+    const p = P({ name:nm, kind:'carcass', L:S.W, W:z1, band:{ L1:true, E1:true, E2:true }, ops,
+                  note:'bored for the rail bolts; the barrel nuts go in the rails' });
+    box(p, 0, y0, 0, S.W, y0 + T, z1);
+    return p;
+  };
+  endPanel('Headboard', headH, 0);
+  if(S.foot) endPanel('Footboard', footH, S.D - T);
+
+  /* the rails. The bolt holes in their ends are drilled by hand off
+     the headboard, because a hole down the end grain of a panel is
+     not a thing a 3-axis router reaches. */
+  for(const x of [0, S.W - T]){
+    const ops = [];
+    for(let i = 0; i < 2; i++) for(const z of bolts)
+      ops.push(bore(i === 0 ? 60 : ml - 60, z - railZ, 10, T + 1));
+    const p = P({ name:'Side rail', kind:'carcass', L:ml, W:railD, band:{ L1:true, L2:true }, ops,
+                  note:'cross-dowel holes through the face; the bolt holes down the ends are drilled by hand off the headboard' });
+    box(p, x, T, railZ, x + T, T + ml, railTop);
+  }
+
+  /* the ledger the slats sit on, 18 mm of bearing each end */
+  for(const x of [T, S.W - 2*T]){
+    const p = P({ name:'Slat ledger', kind:'base', L:ml, W:60, band:{},
+                  note:'screwed to the inside of the rail, top edge at ' + (deck - T) + ' mm' });
+    box(p, x, T, deck - T - 60, x + T, T + ml, deck - T);
+  }
+
+  /* slats: one part line, as many places as there are slats */
+  const slat = P({ name:'Slat', kind:'shelf', L:mw, W:slatW, qty:nSlat, band:{} });
+  for(let i = 0; i < nSlat; i++)
+    box(slat, T, T + i*pitch, deck - T, S.W - T, T + i*pitch + slatW, deck);
+
+  /* the centre rail, and the two panels that hold it up */
+  /* The centre rail only has to carry the slats at mid-span, and its
+     legs stand under it, so it is sized to leave them room: a 120 mm
+     leg under a rail as deep as the deck allows. Two legs at a third
+     and two thirds of the length put its own longest span at about
+     700 mm, which 150 mm of ply holds without thinking about it. */
+  let crD = 0, legH2 = 0;
+  if(mid){
+    legH2 = clamp(Math.round(deck - T - 150), 90, 200);
+    crD = deck - T - legH2;
+    const cx = (S.W - T)/2;
+    const cr = P({ name:'Centre rail', kind:'carcass', L:ml, W:crD, band:{ L1:true, L2:true },
+                   note:'top edge flush with the ledgers, so the slats bear on it at mid-span' });
+    box(cr, cx, T, deck - T - crD, cx + T, T + ml, deck - T);
+    const legFb = footBites(200, Math.min(drop, Math.round(legH2/3)), 2);
+    for(const y of [T + ml*0.3, T + ml*0.7]){
+      const p = P({ name:'Centre leg', kind:'carcass', L:legH2, W:200,
+                    band:{ L1:true, L2:true }, notch:legFb.bites.slice(),
+                    note:'stands under the centre rail' });
+      standing(box, p, legFb, Math.min(drop, Math.round(legH2/3)), cx, cx + T, y, y + 200, legH2, 'y');
+    }
+  }
+
+  const G = frameG(S, { feet:1, footCount:2 + (mid ? 2*2 : 0), deck, railD, crD, nSlat,
+                        pitch, mid, bolts:(S.foot ? 8 : 4), bayW:mw });
+
+  const gap = pitch - slatW;
+  if(gap > gapMax)
+    warn.push('The slats sit ' + Math.round(gap) + ' mm apart. A foam mattress wants 75 or less or it sags between them.');
+  if(!mid && mw >= 1350)
+    warn.push('At ' + Math.round(mw) + ' mm clear the slats span too far on their own: a centre rail halves it.');
+  if(deck + 240 > headH - 80)
+    warn.push('The headboard stands ' + Math.round(headH - deck) + ' mm above the deck. A 240 mm mattress leaves almost nothing of it showing: take it up, or accept a low one.');
+  if(railD < 180)
+    warn.push('A ' + railD + ' mm rail over ' + Math.round(ml) + ' mm is a shallow beam for a bed. 250 is the figure that stops it humming.');
+  return finish(S, G, parts, boxes, warn);
+}
+
+const CHASSIS = { table:buildTable, chair:buildChair, bed:buildBed };
+
+/* mattresses, because a bed is a hole that one has to fit */
+const MATT = {
+  single:    { W:900,  L:2000, label:'single, 900 x 2000' },
+  twin:      { W:990,  L:1910, label:'twin, 990 x 1910' },
+  double:    { W:1400, L:2000, label:'double, 1400 x 2000' },
+  full:      { W:1370, L:1910, label:'full, 1370 x 1910' },
+  queen:     { W:1530, L:2030, label:'queen, 1530 x 2030' },
+  king:      { W:1930, L:2030, label:'king, 1930 x 2030' },
+  superking: { W:1800, L:2000, label:'super king, 1800 x 2000' }
+};
+const MATT_WORDS = [['super king','superking'], ['superking','superking'], ['king','king'],
+                    ['queen','queen'], ['full','full'], ['double','double'],
+                    ['twin','twin'], ['single','single']];
 
 /* ══════════════════════════════════════════════════════════════════
    4 · THE HARDWARE PULL
@@ -1613,8 +2102,17 @@ function hardware(S, G, parts){
   if(S.pull !== 'none') add('pull', pullBores/2, S.ctc + ' mm centres');
   /* the legs are cut, not bought: all the base takes is something
      under each foot to level it and save the floor */
-  if(S.base === 'legs')
-    add('glide', (2 + (G.through ? S.cols - 1 : 0))*Math.max(2, G.feet || 1), 'one in each foot');
+  const mult = Math.max(1, Math.round(S.qty || 1));
+  const footCount = mult*(G.footCount !== undefined ? G.footCount
+                  : (2 + (G.through ? S.cols - 1 : 0))*Math.max(2, G.feet || 1));
+  if(S.chassis === 'chair') add('felt', footCount, 'under each foot');
+  else if(S.base === 'legs') add('glide', footCount, 'one in each foot');
+  if(S.chassis === 'bed'){
+    add('bolt', mult*G.bolts, 'rail to headboard' + (S.foot ? ' and footboard' : ''));
+    add('barrel', mult*G.bolts, 'cross dowels in the rail ends');
+    add('screw30', mult*2*Math.max(4, Math.round((S.D - T)/250)), 'ledgers to the rails');
+    if(G.mid) add('screw30', mult*8, 'centre rail and its legs');
+  }
   if(S.base === 'plinth') add('screw30', 16, 'plinth');
   if(S.base === 'wall')   add('screw30', 2*Math.max(2, Math.round(S.W/400)), 'cleat to studs');
 
@@ -1643,7 +2141,7 @@ function checks(S, G, parts, warn){
     if(!fits) warn.push(p.name + ' is ' + Math.round(p.cutL) + ' x ' + Math.round(p.cutW) +
       ' and does not fit a 2440 x 1220 sheet with grain running the right way.');
   }
-  if(S.base === 'legs' && (G.through ? G.bayW : S.W) > 1100)
+  if(S.chassis === 'box' && S.base === 'legs' && (G.through ? G.bayW : S.W) > 1100)
     warn.push('On legs the bottom deck bridges ' + Math.round(G.through ? G.bayW : S.W) +
       ' mm with nothing under it. Past 1100 it will take a set: put it on a plinth' +
       (G.through ? ', or add a column.' : ', or stand the verticals on the floor.'));
@@ -1659,8 +2157,8 @@ function checks(S, G, parts, warn){
     if(f.kind === 'front' && f.w > 1200)
       warn.push('A drawer front ' + Math.round(f.w) + ' mm wide wants a 60 kg runner and a stiffer box than 15 mm ply.');
   }
-  if(G.bayW < 250) warn.push('The bays are ' + Math.round(G.bayW) + ' mm clear. A hand, a hinge and a pull all want more than that.');
-  if(S.H > 1400 && S.base !== 'wall' && S.D < 400)
+  if(S.chassis === 'box' && G.bayW < 250) warn.push('The bays are ' + Math.round(G.bayW) + ' mm clear. A hand, a hinge and a pull all want more than that.');
+  if(S.chassis === 'box' && S.H > 1400 && S.base !== 'wall' && S.D < 400)
     warn.push('At ' + S.H + ' tall and ' + S.D + ' deep this wants an anti-tip bracket into the wall whatever is in it.');
   return warn;
 }
@@ -2245,11 +2743,67 @@ function buildPanel(){
 
   /* ── size ────────────────────────────────────────────────────── */
   const s1 = sect('Size');
-  numSlider(s1, 'Width',  () => S.W, v => S.W = v, 300, 3000, 5);
-  numSlider(s1, 'Height', () => S.H, v => S.H = v, 200, 2400, 5);
-  numSlider(s1, 'Depth',  () => S.D, v => S.D = v, 150, 800, 5);
+  /* a bed is 2 m deep and a chair is 480: the sliders have to know
+     which of the two they are on */
+  const lim = S.chassis === 'bed'   ? { W:[800, 2100], H:[300, 1400], D:[1700, 2250] }
+            : S.chassis === 'chair' ? { W:[300, 760],  H:[300, 1200], D:[260, 760] }
+            : S.chassis === 'table' ? { W:[400, 3000], H:[300, 1100], D:[300, 1200] }
+            :                         { W:[300, 3000], H:[200, 2400], D:[150, 800] };
+  numSlider(s1, 'Width',  () => S.W, v => S.W = v, lim.W[0], lim.W[1], 5);
+  numSlider(s1, 'Height', () => S.H, v => S.H = v, lim.H[0], lim.H[1], 5);
+  numSlider(s1, 'Depth',  () => S.D, v => S.D = v, lim.D[0], lim.D[1], 5);
+
+  /* ── form, for the chassis that have no bays ─────────────────── */
+  if(S.chassis !== 'box'){
+    const sf = sect('Form');
+    const row = (label, opts, get, set) => {
+      const r = el('div', 'row');
+      r.appendChild(el('label', null, label));
+      segment(r, opts, get, v => { set(v); resolve(); buildPanel(); refresh(); });
+      sf.appendChild(r);
+    };
+    if(S.chassis === 'table'){
+      numSlider(sf, 'Overhang', () => S.over === undefined ? 80 : S.over, v => S.over = v, 0, 400, 5);
+      numSlider(sf, 'How many', () => S.qty || 1, v => S.qty = v, 1, 12, 1, '');
+      row('Feet', [['Panel', 1], ['4', 2], ['6', 3]], () => clamp(Math.round(S.feet || 2), 1, 3), v => S.feet = v);
+      const n = el('p', 'hint');
+      n.textContent = D.G.ends + ' end panels, ' + D.G.apD + ' mm apron, ' + Math.round(D.G.bay) + ' mm clear between them.';
+      sf.appendChild(n);
+    }
+    if(S.chassis === 'chair'){
+      numSlider(sf, 'Seat', () => S.seat || 440, v => S.seat = v, 300, 820, 5);
+      row('Back', [['Lumbar', 'full'], ['None', 'none']], () => S.back, v => S.back = v);
+      row('Feet', [['Panel', 1], ['4', 2]], () => clamp(Math.round(S.feet || 2), 1, 2), v => S.feet = v);
+      numSlider(sf, 'How many', () => S.qty || 1, v => S.qty = v, 1, 12, 1, '');
+    }
+    if(S.chassis === 'bed'){
+      const setMatt = k => {
+        S.size = k;
+        const m = MATT[k];
+        S.W = m.W + 2*T;
+        S.D = m.L + T + (S.foot ? T : 0);
+      };
+      row('Mattress', Object.keys(MATT).map(k => [k === 'superking' ? 'Super' : k[0].toUpperCase() + k.slice(1), k]),
+          () => S.size, setMatt);
+      numSlider(sf, 'Deck', () => S.deck || 300, v => S.deck = v, 150, 520, 5);
+      numSlider(sf, 'Rail', () => S.railD || 250, v => S.railD = v, 150, 400, 5);
+      const r2 = el('div', 'grid2');
+      button(r2, 'Footboard', () => {
+        S.foot = !S.foot;
+        const m = MATT[S.size];
+        S.D = m.L + T + (S.foot ? T : 0);
+        resolve(); buildPanel(); refresh();
+      }, !!S.foot);
+      sf.appendChild(r2);
+      const n = el('p', 'hint');
+      n.textContent = D.G.nSlat + ' slats at ' + Math.round(D.G.pitch) + ' mm centres' +
+                      (D.G.mid ? ', on a centre rail' : '') + '.';
+      sf.appendChild(n);
+    }
+  }
 
   /* ── layout ──────────────────────────────────────────────────── */
+  if(S.chassis === 'box'){
   const s2 = sect('Layout');
   numSlider(s2, 'Bays',   () => S.cols, v => setCols(v), 1, 12, 1, '');
   numSlider(s2, 'Rows',   () => S.rows, v => setRows(v), 1, 8, 1, '');
@@ -2284,6 +2838,7 @@ function buildPanel(){
       s2.appendChild(b);
     }
   }
+  }
 
   /* ── how it goes together ────────────────────────────────────── */
   const s3 = sect('Build');
@@ -2303,22 +2858,29 @@ function buildPanel(){
     segment(r, opts, get, apply);
     s3.appendChild(r);
   };
-  addRow('Base',   [['Plinth', 'plinth'], ['Legs', 'legs'], ['Floor', 'floor'], ['Wall', 'wall']], () => S.base, v => S.base = v);
-  if(S.base === 'legs')
-    addRow('Feet', [['Panel', 1], ['4', 2], ['6', 3], ['8', 4]],
-           () => clamp(Math.round(S.feet || 1), 1, 4), v => S.feet = v);
-  addRow('Joint',  [['Dado', 'dado'], ['Dowel', 'dowel']], () => S.construction, v => S.construction = v);
-  addRow('Runner', [['Under', 'under'], ['Ball', 'ball']], () => S.slides, v => S.slides = v);
-  addRow('Back',   [['6 mm', 'full'], ['None', 'none']], () => S.back, v => S.back = v);
-  addRow('Pull',   [['Bar', 'bar'], ['Edge', 'edge'], ['None', 'none']], () => S.pull, v => S.pull = v);
-  if(S.pull === 'bar') numSlider(s3, 'Centres', () => S.ctc, v => S.ctc = v, 64, 480, 16);
-  const r2 = el('div', 'grid2');
-  if(S.base === 'legs' && S.cols > 1)
-    button(r2, 'Legs down', () => { S.through = !S.through; resolve(); buildPanel(); refresh(); }, S.through);
-  button(r2, 'Pin holes', () => { S.adj = !S.adj; resolve(); buildPanel(); refresh(); }, S.adj);
-  button(r2, 'Vents', () => { S.vent = !S.vent; resolve(); buildPanel(); refresh(); }, S.vent);
-  button(r2, 'Grommet', () => { S.cable = !S.cable; resolve(); buildPanel(); refresh(); }, S.cable);
-  s3.appendChild(r2);
+  if(S.chassis === 'box'){
+    addRow('Base',   [['Plinth', 'plinth'], ['Legs', 'legs'], ['Floor', 'floor'], ['Wall', 'wall']], () => S.base, v => S.base = v);
+    if(S.base === 'legs')
+      addRow('Feet', [['Panel', 1], ['4', 2], ['6', 3], ['8', 4]],
+             () => clamp(Math.round(S.feet || 1), 1, 4), v => S.feet = v);
+    addRow('Joint',  [['Dado', 'dado'], ['Dowel', 'dowel']], () => S.construction, v => S.construction = v);
+    addRow('Runner', [['Under', 'under'], ['Ball', 'ball']], () => S.slides, v => S.slides = v);
+    addRow('Back',   [['6 mm', 'full'], ['None', 'none']], () => S.back, v => S.back = v);
+    addRow('Pull',   [['Bar', 'bar'], ['Edge', 'edge'], ['None', 'none']], () => S.pull, v => S.pull = v);
+    if(S.pull === 'bar') numSlider(s3, 'Centres', () => S.ctc, v => S.ctc = v, 64, 480, 16);
+    const r2 = el('div', 'grid2');
+    if(S.base === 'legs' && S.cols > 1)
+      button(r2, 'Legs down', () => { S.through = !S.through; resolve(); buildPanel(); refresh(); }, S.through);
+    button(r2, 'Pin holes', () => { S.adj = !S.adj; resolve(); buildPanel(); refresh(); }, S.adj);
+    button(r2, 'Vents', () => { S.vent = !S.vent; resolve(); buildPanel(); refresh(); }, S.vent);
+    button(r2, 'Grommet', () => { S.cable = !S.cable; resolve(); buildPanel(); refresh(); }, S.cable);
+    s3.appendChild(r2);
+  } else {
+    addRow('Joint', [['Dado', 'dado'], ['Dowel', 'dowel']], () => S.construction, v => S.construction = v);
+    const n = el('p', 'hint');
+    n.textContent = 'One thickness: every part off the same 18 mm sheet, which is what lets the offcuts from one of these be the stock for the next.';
+    s3.appendChild(n);
+  }
 
   /* ── view ────────────────────────────────────────────────────── */
   const s4 = sect('View');
@@ -2793,16 +3355,23 @@ function drawingSVG(){
   /* ELEVATION */
   s += txt(cx0, cy0 + 12, 'FRONT ELEVATION  1:' + Math.round(1/k*10)/10, 10, soft, ' letter-spacing="3"');
   s += box(EX(0), EZ(S.H), S.W*k, S.H*k, ink);
-  /* the carcass behind the fronts */
-  s += box(EX(T), EZ(S.H - T), (S.W - 2*T)*k, (S.H - G.bh - 2*T)*k, faint);
-  for(let c = 1; c < S.cols; c++)
-    s += '<line x1="' + fmt(EX(G.colX[c][0] - T), 1) + '" y1="' + fmt(EZ(S.H - T), 1) + '" x2="' + fmt(EX(G.colX[c][0] - T), 1) +
-         '" y2="' + fmt(EZ(G.bh + T), 1) + '" stroke="' + faint + '" stroke-width="' + fmt(T*k, 1) + '"/>';
-  for(let r = 1; r < S.rows; r++)
-    s += '<line x1="' + fmt(EX(T), 1) + '" y1="' + fmt(EZ(G.rowZ[r][0] - T/2), 1) + '" x2="' + fmt(EX(S.W - T), 1) +
-         '" y2="' + fmt(EZ(G.rowZ[r][0] - T/2), 1) + '" stroke="' + faint + '" stroke-width="' + fmt(T*k, 1) + '"/>';
-  if(G.bh > 0 && S.base === 'plinth')
-    s += box(EX(0), EZ(G.bh), S.W*k, G.bh*k, soft);
+  if(S.chassis === 'box'){
+    /* the carcass behind the fronts */
+    s += box(EX(T), EZ(S.H - T), (S.W - 2*T)*k, (S.H - G.bh - 2*T)*k, faint);
+    for(let c = 1; c < S.cols; c++)
+      s += '<line x1="' + fmt(EX(G.colX[c][0] - T), 1) + '" y1="' + fmt(EZ(S.H - T), 1) + '" x2="' + fmt(EX(G.colX[c][0] - T), 1) +
+           '" y2="' + fmt(EZ(G.bh + T), 1) + '" stroke="' + faint + '" stroke-width="' + fmt(T*k, 1) + '"/>';
+    for(let r = 1; r < S.rows; r++)
+      s += '<line x1="' + fmt(EX(T), 1) + '" y1="' + fmt(EZ(G.rowZ[r][0] - T/2), 1) + '" x2="' + fmt(EX(S.W - T), 1) +
+           '" y2="' + fmt(EZ(G.rowZ[r][0] - T/2), 1) + '" stroke="' + faint + '" stroke-width="' + fmt(T*k, 1) + '"/>';
+    if(G.bh > 0 && S.base === 'plinth')
+      s += box(EX(0), EZ(G.bh), S.W*k, G.bh*k, soft);
+  } else {
+    /* nothing hides behind a front here: the parts are the drawing,
+       back to front, so what is nearest covers what is behind it */
+    for(const b of D.boxes.slice().sort((p, q) => p.y1 - q.y1))
+      s += box(EX(b.x0), EZ(b.z1), (b.x1 - b.x0)*k, (b.z1 - b.z0)*k, soft, '#fff');
+  }
   /* the fronts */
   for(const f of G.faces){
     s += box(EX(f.x0), EZ(f.z0 + f.h), f.w*k, f.h*k, ink, '#fff');
@@ -2829,7 +3398,7 @@ function drawingSVG(){
   };
   s += dim(EX(0), EZ(0) + 26, EX(S.W), EZ(0) + 26, Math.round(S.W) + ' \u00b7 ' + mm2in(S.W) + '"', false);
   s += dim(EX(0) - 26, EZ(0), EX(0) - 26, EZ(S.H), Math.round(S.H) + ' \u00b7 ' + mm2in(S.H) + '"', true);
-  for(let c = 0; c < S.cols; c++)
+  if(S.chassis === 'box') for(let c = 0; c < S.cols; c++)
     s += dim(EX(G.colX[c][0]), EZ(0) + 10, EX(G.colX[c][1]), EZ(0) + 10, String(Math.round(G.bayW)), false);
 
   /* PLAN */
@@ -2838,13 +3407,20 @@ function drawingSVG(){
   const kp = Math.min((colW - 2*M)/S.W, (plH - 46)/(S.D + FACE_T + swing + 20));
   const PX = x => cx0 + 30 + x*kp, PY = y => py0 + 34 + (swing + 10)*kp + y*kp;
   s += txt(cx0, py0 + 16, 'PLAN, SECTION THROUGH THE BAY', 10, soft, ' letter-spacing="3"');
-  s += box(PX(0), PY(-FACE_T), S.W*kp, FACE_T*kp, ink, '#fff');
-  s += box(PX(0), PY(0), T*kp, S.D*kp, ink, 'rgba(0,0,0,.10)');
-  s += box(PX(S.W - T), PY(0), T*kp, S.D*kp, ink, 'rgba(0,0,0,.10)');
-  for(let c = 1; c < S.cols; c++)
-    s += box(PX(G.colX[c][0] - T), PY(0), T*kp, G.Dclr*kp, ink, 'rgba(0,0,0,.10)');
-  if(S.back === 'full')
-    s += box(PX(T), PY(S.D - BACK_IN - BACK_GW), (S.W - 2*T)*kp, BACK_T*kp, ink, 'rgba(0,0,0,.25)');
+  if(S.chassis === 'box'){
+    s += box(PX(0), PY(-FACE_T), S.W*kp, FACE_T*kp, ink, '#fff');
+    s += box(PX(0), PY(0), T*kp, S.D*kp, ink, 'rgba(0,0,0,.10)');
+    s += box(PX(S.W - T), PY(0), T*kp, S.D*kp, ink, 'rgba(0,0,0,.10)');
+    for(let c = 1; c < S.cols; c++)
+      s += box(PX(G.colX[c][0] - T), PY(0), T*kp, G.Dclr*kp, ink, 'rgba(0,0,0,.10)');
+    if(S.back === 'full')
+      s += box(PX(T), PY(S.D - BACK_IN - BACK_GW), (S.W - 2*T)*kp, BACK_T*kp, ink, 'rgba(0,0,0,.25)');
+  } else {
+    /* sectioned under the top, or the plan is one rectangle */
+    const cut = S.H - T - 1;
+    for(const b of D.boxes.filter(b => b.z0 < cut).sort((p, q) => p.z1 - q.z1))
+      s += box(PX(b.x0), PY(b.y0), (b.x1 - b.x0)*kp, (b.y1 - b.y0)*kp, ink, 'rgba(0,0,0,.10)');
+  }
   /* the doors, swung */
   for(const f of G.faces){
     if(f.kind !== 'door') continue;
@@ -2937,11 +3513,23 @@ function traveller(){
   o('MALLEABLE SYSTEM / STORAGE');
   rule();
   o('ASK        ' + (S.q || '(none)'));
-  o('BUILT AS   ' + S.label + ', ' + S.cols + ' bay' + (S.cols === 1 ? '' : 's') + (S.rows > 1 ? ' over ' + S.rows + ' rows' : ''));
+  o('BUILT AS   ' + S.label + (S.qty > 1 ? ', ' + S.qty + ' of them' : '') +
+    (S.chassis === 'box' ? ', ' + S.cols + ' bay' + (S.cols === 1 ? '' : 's') +
+      (S.rows > 1 ? ' over ' + S.rows + ' rows' : '') : ''));
   o('OVERALL    ' + Math.round(S.W) + ' W x ' + Math.round(S.H) + ' H x ' +
     Math.round(S.D) + ' D' + (G.faces.length ? ' (+' + FACE_T + ' for the fronts)' : '') +
     '   /   ' + mm2in(S.W) + '" x ' + mm2in(S.H) + '" x ' + mm2in(S.D) + '"');
-  o('BAY        ' + Math.round(G.bayW) + ' clear, ' + Math.round(G.Dclr) + ' deep to the back');
+  if(S.chassis === 'box')
+    o('BAY        ' + Math.round(G.bayW) + ' clear, ' + Math.round(G.Dclr) + ' deep to the back');
+  else if(S.chassis === 'table')
+    o('FRAME      ' + G.ends + ' end panels, ' + Math.round(G.bay) + ' clear between them, ' +
+      G.apD + ' mm apron, ' + Math.round(G.legH - G.apD) + ' of knee');
+  else if(S.chassis === 'chair')
+    o('SEAT       ' + Math.round(G.seatZ) + ' off the floor, ' + Math.round(G.seatD) +
+      ' deep, ' + Math.round(G.bayW) + ' clear between the sides');
+  else if(S.chassis === 'bed')
+    o('MATTRESS   ' + MATT[S.size].label + ', deck at ' + G.deck + ', ' + G.nSlat +
+      ' slats at ' + Math.round(G.pitch) + ' centres' + (G.mid ? ', centre rail under them' : ''));
   o('MASS       about ' + Math.round(G.kg) + ' kg empty');
   o('SHEETS     ' + D.sheets.map(s => s.mat + ' mm').join(', ') + '  (' + D.sheets.length + ')');
   o('TABLE TIME about ' + (D.run.mins < 60 ? Math.round(D.run.mins) + ' min' : (D.run.mins/60).toFixed(1) + ' h') +
@@ -2951,8 +3539,14 @@ function traveller(){
   o('STOCK');
   rule();
   o('  ' + T + ' mm ply, 2440 x 1220, grain down the length. Parts are nested');
-  o('  with the grain honoured; the 6 mm backs and bottoms are the only');
-  o('  parts allowed to turn.');
+  if(D.parts.some(p => p.mat !== '18')){
+    o('  with the grain honoured; the 6 mm backs and bottoms are the only');
+    o('  parts allowed to turn.');
+  } else {
+    o('  with the grain honoured, and every part on this list is off that');
+    o('  one board: no 6 mm back, no 15 mm drawer side, nothing to order');
+    o('  twice and nothing to stock twice.');
+  }
   o('  Cut sizes in the list are ' + BAND_T.toFixed(1) + ' mm under on every banded edge, so the');
   o('  finished panel lands on the drawing.');
   o();
