@@ -293,7 +293,8 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    THE DOOR is what a drawer becomes where the chamber is taller than it
    is wide, or its front would be over 12 in tall, or where one is
    asked for: the front alone, hung on its right edge, with the pull moved
-   over to the left where the hand is. It hangs on concealed hinges for
+   over to the left where the hand is. Two side by side are a pair: the
+   left one is hung on its left, and they open from the middle. It hangs on concealed hinges for
    an inset door, bought and not drawn; what is drilled is the 35 mm cup
    in the door and the pair of holes for its plate in the panel beside.
 
@@ -304,7 +305,7 @@ const IN = 25.4;
 /* read off Storage Class.3dm and System_stock.3dm */
 const REVEAL = 1/16;           // round a drawer, on every side
 const LIP    = 1;              // what a finger gap takes off the top of a drawer
-const FILLET = 2;              // the corner pull: a radius on the top right of a drawer, the top left of a door
+const FILLET = 2;              // the corner pull: a radius on the top right of a drawer, the opening side of a door
 const BORE = 1, BOREUP = 1/2;  // the hole pull: across, and down from the top of the drawer
 const cornerR = (w, h) => Math.min(FILLET, w*0.45, h*0.45);   // less on a small front
 const DRMAX  = 48;             // the widest a drawer is made; past it, it is divided
@@ -484,21 +485,33 @@ function taken(p, axis, dir, deep, d){
   lo[axis] = Math.min(p[axis], e); hi[axis] = Math.max(p[axis], e);
   return { lo, hi };
 }
+/* Doors that stand side by side at one height, with only a panel between
+   them, go in twos from the left; an odd one out is hung on its right. */
+function pairUp(){
+  const near = (a, b) => Math.abs(a-b) < 1e-6;
+  const doors = cells.filter(c => isDoor(c.n)).sort((a,b) => a.x0 - b.x0), done = new Set();
+  for(const c of doors) c.n.left = false;
+  for(const c of doors) if(!done.has(c)){
+    const d = doors.find(q => near(q.x0, c.x1 + S.t) && near(q.z0, c.z0) && near(q.z1, c.z1));
+    if(d){ c.n.left = true; done.add(d); }
+  }
+}
 const WEB = 0.08;                          // the least left between two holes
-/* Hinges up the right edge of a door, and their plates on the panel it
+/* Hinges up the hung edge of a door, and their plates on the panel it
    hangs from. Each slides up or down from its proper height until the
    plate is clear of every dowel in that panel. */
 let loose = 0;                             // hinges there was no room for
 function hang(F, by){
   if(S.t < HINGET) return;
   const h = F.hi[2]-F.lo[2], n = h < 5 ? 1 : h <= 35.5 ? 2 : h <= 63 ? 3 : h <= 79 ? 4 : 5;
-  const m = clamp(h*0.2, 1.25, 3.5), x = by.lo[0], y = F.hi[1] + PLATE.back;
+  const m = clamp(h*0.2, 1.25, 3.5), s = F.left ? 1 : -1;     // which way the panel faces the door
+  const x = s > 0 ? by.hi[0] : by.lo[0], y = F.hi[1] + PLATE.back;
   const full = [...by.holes.map(q => taken(q.p, q.a, -q.s, faceDeep(), dowD())),
                 ...by.ends.map(q => taken(q.p, q.a, q.s, edgeDeep(), dowD())),
                 ...by.bores.map(q => taken(q.p, q.a, -q.s, q.deep, q.d))];
   const pair = z => [z - PLATE.gap/2, z + PLATE.gap/2].map(v => [x, y, v]);
   const clear = z => pair(z).every(p => {
-    const b = taken(p, 0, 1, PLATE.deep, PLATE.d);
+    const b = taken(p, 0, -s, PLATE.deep, PLATE.d);
     return full.every(q => [0,1,2].some(k => b.lo[k] > q.hi[k]+WEB || q.lo[k] > b.hi[k]+WEB));
   });
   let last = -1e9;
@@ -509,8 +522,8 @@ function hang(F, by){
       if(at === null && z >= F.lo[2]+1 && z <= F.hi[2]-1 && z > last+2.25 && clear(z)) at = z;
     if(at === null){ loose++; continue; }
     last = at;
-    F.bores.push({ p:[F.hi[0]-CUP.edge, F.hi[1], at], a:1, s:1, d:CUP.d, deep:CUP.deep, kind:'CUP' });
-    for(const p of pair(at)) by.bores.push({ p, a:0, s:-1, d:PLATE.d, deep:PLATE.deep, kind:'PLATE' });
+    F.bores.push({ p:[s > 0 ? F.lo[0]+CUP.edge : F.hi[0]-CUP.edge, F.hi[1], at], a:1, s:1, d:CUP.d, deep:CUP.deep, kind:'CUP' });
+    for(const p of pair(at)) by.bores.push({ p, a:0, s, d:PLATE.d, deep:PLATE.deep, kind:'PLATE' });
   }
 }
 function build(){
@@ -571,11 +584,8 @@ function build(){
     if(!n.dr) return;
     const X = { leaf:n.id }, r = REVEAL, e = b - t - r;       // e: where the drawer stops
     if(isDoor(n)){
-      const a0 = cx0+r + (S.pull === 'gap' ? LIP : 0), a1 = cx1-r, z0 = cz0+r, z1 = cz1-r;
-      const F = add(parted('Door','front', 1, 2, [a0,f,z0], [a1,f+t,z1], { ...X, door:true }));
-      if(S.pull === 'corner') F.arc  = [0, 0, 1, cornerR(a1-a0, z1-z0)];
-      if(S.pull === 'hole')   F.bore = [a0 + BOREUP + BORE/2, 0, (z0+z1)/2];
-      hung.push([F, bd.R]);
+      const F = add(parted('Door','front', 1, 2, [cx0+r,f,cz0+r], [cx1-r,f+t,cz1-r], { ...X, door:true }));
+      hung.push([F, bd, n]);
       return;
     }
     const a0 = cx0+r, a1 = cx1-r, z0 = cz0+r, z1 = cz1-r - (S.pull === 'gap' ? LIP : 0);
@@ -597,7 +607,15 @@ function build(){
   };
   place(S.tree, x0+t, x1-t, foot+t, H-t, { L, R, B, T });
   loose = 0;
-  for(const [F, by] of hung) hang(F, by);
+  pairUp();
+  for(const [F, bd, n] of hung){
+    const [x0, , z0] = F.lo, [x1, , z1] = F.hi, L = n.left;
+    F.left = L;
+    if(S.pull === 'gap'){ if(L) F.hi[0] -= LIP; else F.lo[0] += LIP; }
+    if(S.pull === 'corner') F.arc  = [L ? 1 : 0, 0, 1, cornerR(x1-x0, z1-z0)];
+    if(S.pull === 'hole')   F.bore = [L ? x1 - BOREUP - BORE/2 : x0 + BOREUP + BORE/2, 0, (z0+z1)/2];
+    hang(F, L ? bd.L : bd.R);
+  }
   offsets();
 }
 /* where each piece is drawn, as against where it goes: drawers come
@@ -611,8 +629,8 @@ const tooTall = n => n.ch - 2*REVEAL > DRTALL + 1e-6;
 const doorish = n => tooTall(n) ? true : n.as ? n.as === 'door' : n.ch > n.cw + 1e-6;
 const isDoor = n => !!n.dr && doorish(n);
 const pullOf = n => isDoor(n) ? 0 : (n.o || 0)*runOf();
-/* a door turns a quarter about the front of its right edge */
-const swingOf = (n, x, y) => { const w = isDoor(n) && (n.o || 0)*Math.PI/2; return w ? { x, y, c:Math.cos(w), s:Math.sin(w) } : null; };
+/* a door turns a quarter about the front of the edge it is hung on */
+const swingOf = (n, x, y) => { const w = isDoor(n) && (n.o || 0)*Math.PI/2*(n.left ? -1 : 1); return w ? { x, y, c:Math.cos(w), s:Math.sin(w) } : null; };
 const swung = (w, q) => { const x = q[0]-w.x, y = q[1]-w.y; return [w.x + w.c*x - w.s*y, w.y + w.s*x + w.c*y, q[2]]; };
 function offsets(){
   const e = S.apart, by = new Map(cells.map(c => [c.n.id, c]));
@@ -631,7 +649,7 @@ function offsets(){
       }
     }
     p.off = [ox, oy, oz];
-    p.swing = p.door ? swingOf(by.get(p.leaf).n, p.hi[0]+ox, p.lo[1]+oy) : null;
+    p.swing = p.door ? swingOf(by.get(p.leaf).n, (p.left ? p.lo[0] : p.hi[0])+ox, p.lo[1]+oy) : null;
   }
 }
 
@@ -1708,7 +1726,7 @@ function overlay(){
     const p = parts.find(k => k.role === 'div' && k.node === e.n.id && k.i === e.i);
     q = [p.lo[0], p.hi[0], p.lo[2], p.hi[2], way > 0 ? -S.D/2 : S.D/2];
   }
-  const turn = c && swingOf(c.n, c.x1 - REVEAL, -S.D/2);
+  const turn = c && swingOf(c.n, c.n.left ? c.x0 + REVEAL : c.x1 - REVEAL, -S.D/2);
   const pts = q ? [[q[0],q[2]],[q[1],q[2]],[q[1],q[3]],[q[0],q[3]]]
     .map(a => project(turn ? swung(turn, [a[0],q[4],a[1]]) : [a[0],q[4],a[1]]).map(v => v.toFixed(1)).join(',')).join(' ') : '';
   markEl.classList.toggle('edge', !c);
@@ -1941,8 +1959,8 @@ function sheetSVG(){
     s += '<path d="' + trace(q, u => ex(p.lo[0]+u).toFixed(2), v => ez(p.lo[2]+v).toFixed(2), k) + '" fill="' + pal.part + '" stroke="' + pal.line + '" stroke-width="1.4"/>';
     if(p.bore) s += '<circle cx="' + ex(p.bore[0]).toFixed(2) + '" cy="' + ez(p.bore[2]).toFixed(2) + '" r="' + (BORE/2*k).toFixed(2) + '" fill="' + pal.bg + '" stroke="' + pal.line + '" stroke-width="1.4"/>';
     if(p.door)                             // the usual mark for a door: it points at the hinge
-      s += '<path d="M' + ex(p.lo[0]).toFixed(1) + ' ' + ez(p.hi[2]).toFixed(1) + 'L' + ex(p.hi[0]).toFixed(1) + ' ' + ez((p.lo[2]+p.hi[2])/2).toFixed(1) +
-        'L' + ex(p.lo[0]).toFixed(1) + ' ' + ez(p.lo[2]).toFixed(1) + '" fill="none" stroke="' + pal.bg + '" stroke-width="1.4" stroke-dasharray="7 6" opacity="0.4"/>';
+      s += '<path d="M' + ex(p[p.left ? 'hi' : 'lo'][0]).toFixed(1) + ' ' + ez(p.hi[2]).toFixed(1) + 'L' + ex(p[p.left ? 'lo' : 'hi'][0]).toFixed(1) + ' ' + ez((p.lo[2]+p.hi[2])/2).toFixed(1) +
+        'L' + ex(p[p.left ? 'hi' : 'lo'][0]).toFixed(1) + ' ' + ez(p.lo[2]).toFixed(1) + '" fill="none" stroke="' + pal.bg + '" stroke-width="1.4" stroke-dasharray="7 6" opacity="0.4"/>';
   }
   const bare = S.col ? (sheetPal(S.col).line) : '#121214';
   for(const c of cells){
@@ -2109,9 +2127,9 @@ function buildPanel(){
   figure(sg, 'gz', 'Even grid, up', '', () => (gridNow() || [1,1])[1], v => setGrid((gridNow() || [1,1])[0], v));
   seg(sg, 'all', 'Fronts', [['On', true, () => allDrawers(true)], ['Off', false, () => allDrawers(false)]]);
   const pull = (word, k, msg) => [word, k, () => { S.pull = k; done(msg); }];
-  seg(sg, 'pull', 'Pull', [pull('Plain', 'plain', 'Plain fronts'), pull('Gap', 'gap', 'An inch off the top of every drawer, the left of every door'),
-                           pull('Corner', 'corner', 'A 2 in radius: top right on a drawer, top left on a door'),
-                           pull('Hole', 'hole', 'A 1 in hole half an inch in: from the top of a drawer, the left of a door')]);
+  seg(sg, 'pull', 'Pull', [pull('Plain', 'plain', 'Plain fronts'), pull('Gap', 'gap', 'An inch off the top of every drawer, the opening side of every door'),
+                           pull('Corner', 'corner', 'A 2 in radius: top right on a drawer, the opening side of a door'),
+                           pull('Hole', 'hole', 'A 1 in hole half an inch in: from the top of a drawer, the opening side of a door')]);
   seg(sg, 'back', 'Back', [['All', true, () => { S.back = true; done('A back in every chamber'); }],
                            ['Fronts only', false, () => { S.back = false; done('Open chambers run right through'); }]]);
 
