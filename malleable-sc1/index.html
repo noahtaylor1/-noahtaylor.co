@@ -1225,7 +1225,7 @@ const redo = () => { if(hi < hist.length-1){ restore(hi+1); say('Redo'); } };
    A press that does not travel picks the chamber, or squares the view
    up to whatever was pressed.
    ══════════════════════════════════════════════════════════════════ */
-let shutting = false;                    // the drawers are on their way in
+let shutting = null;                     // the drawers on their way in, by chamber
 let drag = null, dragging = false, spaceDown = false, tap = { id:0, t:0 };
 const headOn = ax => { const b = basis(); return Math.abs(b.fwd[ax]) >= 0.9; };
 function grabAt(sx, sy){
@@ -1256,7 +1256,7 @@ viewEl.addEventListener('pointerdown', e => {
   viewEl.setPointerCapture(e.pointerId);
   drag = { kind:'orbit', sx:e.clientX, sy:e.clientY, az:S.az, el:S.el, moved:0, g };
   if(g && g.pull){
-    if(g.kind === 'open') shutting = false;
+    if(g.kind === 'open' && shutting) shutting.delete(g.leaf);   // caught on its way
     drag.kind = g.kind; drag.pp = pxPer(g.axis);
     if(g.kind === 'dim') drag.v0 = S[g.key];
     if(g.kind === 'open') drag.v0 = find(g.leaf).n.o || 0;
@@ -1305,7 +1305,7 @@ function drop(){
         else tap = { id:g.leaf, t:now };
       }
       else if(g){ if(g.faceKey) goFace(g.faceKey); else goPlan(); }
-      else { S.sel = 0; shutting = true; }   // off the object: let go, and shut the drawers
+      else { S.sel = 0; shutting = new Set(leaves().map(n => n.id)); }   // off the object: let go, and shut the drawers
     }
     else if(d.kind === 'dim' || d.kind === 'panel') snap();
   }
@@ -1739,7 +1739,7 @@ function buildPanel(){
   seg(s2, 'view', '', [['Iso','iso',goIso],['Front','F',() => goFace('F')],['End','R',() => goFace('R')],['Plan','plan',goPlan]]);
   const lab = t => { const r = el('div','row'); r.style.margin = '6px 0 0'; r.appendChild(el('label',null,t)); s2.appendChild(r); };
   lab('Drawers open');
-  const so = slider(s2, 'open', 'Drawers open', v => { shutting = false; for(const n of leaves()) if(n.dr) n.o = v; repose(); if(!userFramed) fitView(); });
+  const so = slider(s2, 'open', 'Drawers open', v => { shutting = null; for(const n of leaves()) if(n.dr) n.o = v; repose(); if(!userFramed) fitView(); });
   lab('Pieces apart');
   const sa = slider(s2, 'apart', 'Pieces apart', v => { S.apart = v; repose(); if(!userFramed) fitView(); });
   for(const x of [so, sa]){ x.min = 0; x.max = 1; x.value = 0; }
@@ -1843,24 +1843,24 @@ function sync(){
 /* one step of the drawers going home */
 function shut(dt){
   let left = false;
-  for(const n of leaves()) if(n.o){
+  for(const n of leaves()) if(n.o && shutting.has(n.id)){
     n.o = n.o < 0.01 ? 0 : n.o*Math.exp(-dt/0.09);
     left = true;
   }
   if(left){ repose(); return; }
-  shutting = false;
+  shutting = null;
   $('s-open').value = 0;
-  if(!userFramed) fitView();
+  if(!userFramed && !leaves().some(n => n.o)) fitView();
 }
 let prev = performance.now();
 const ease = (c,t,dt,tau) => Math.abs(t-c) < 1e-5 ? t : c + (t-c)*(1 - Math.exp(-dt/tau));
 function frame(t){
-  const dt = Math.min(0.05, (t-prev)/1000) || 0.016; prev = t;
+  const gone = (t-prev)/1000, dt = Math.min(0.05, gone) || 0.016; prev = t;
   resize();
   const tau = (drag && drag.kind === 'orbit') ? 0.05 : 0.17;
   A.az = ease(A.az, S.az, dt, tau); A.el = ease(A.el, S.el, dt, tau);
   for(const k of ['scale','tx','ty','tz']) A[k] = ease(A[k], S[k], dt, 0.08);
-  if(shutting) shut(dt);
+  if(shutting) shut(Math.max(dt, gone));     // by the clock, however slow the frames
   try{ draw(); rulers(); overlay(); }
   catch(err){ if(!frame.cried){ frame.cried = true; console.error(err); say('Something went wrong drawing that frame'); } }
   requestAnimationFrame(frame);
