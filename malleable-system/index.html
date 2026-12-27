@@ -45,7 +45,7 @@ button,input,select{font:inherit;color:inherit}
 @media (max-width:900px) and (min-width:701px){.site-nav{padding:0 24px}.nav-links{gap:22px}}
 @media (max-width:700px){.site-nav{padding:0 20px}.nav-links li:not(.keep){display:none}}
 
-#app{display:grid;grid-template-columns:1fr 302px;grid-template-rows:52px 34px 1fr 24px;height:100%}
+#app{display:grid;grid-template-columns:1fr 302px;grid-template-rows:52px 30px 34px 1fr 24px;height:100%}
 
 /* ── the ask ──────────────────────────────────────────────────────
    A rule with a cursor on it. No placeholder art, no magnifying
@@ -66,12 +66,21 @@ button,input,select{font:inherit;color:inherit}
   text-transform:uppercase;transition:opacity .14s var(--ease)}
 #go:hover{opacity:.78}
 #chips{flex:none;display:flex;gap:5px;overflow:hidden}
+#catalog{grid-column:1/3;grid-row:2;display:flex;align-items:stretch;gap:0;background:var(--chrome);
+  border-bottom:1px solid var(--rule);overflow-x:auto;scrollbar-width:none}
+#catalog::-webkit-scrollbar{display:none}
+.cat{flex:none;padding:7px 13px;background:none;border:0;border-right:1px solid var(--rule);
+  cursor:pointer;font:inherit;font-size:11px;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--t2);white-space:nowrap;transition:background .14s var(--ease),color .14s var(--ease)}
+.cat:hover{background:var(--ink);color:var(--paper)}
+.cat[aria-current="true"]{background:var(--ink);color:var(--paper)}
+.cat em{font-style:normal;opacity:.55;margin-left:7px;letter-spacing:0;text-transform:none}
 .chip{padding:3px 8px;background:none;border:1px solid var(--rule);border-radius:999px;cursor:pointer;
   font-size:11px;color:var(--t2);white-space:nowrap;
   transition:background .14s var(--ease),color .14s var(--ease),border-color .14s var(--ease)}
 .chip:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 
-#opts{grid-column:1/3;grid-row:2;background:var(--chrome);border-bottom:1px solid var(--rule);
+#opts{grid-column:1/3;grid-row:3;background:var(--chrome);border-bottom:1px solid var(--rule);
   display:flex;align-items:center;padding:0 10px 0 12px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 #opts::-webkit-scrollbar{display:none}
 #opts .tname{font-weight:500;letter-spacing:.18em;text-transform:uppercase;font-size:10px;
@@ -83,7 +92,7 @@ button,input,select{font:inherit;color:inherit}
 #opts label{font-size:10px;color:var(--t3);white-space:nowrap;text-transform:uppercase;letter-spacing:.18em}
 #opts output{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 
-#stage{grid-column:1;grid-row:3;display:grid;grid-template-columns:18px 1fr;grid-template-rows:18px 1fr;
+#stage{grid-column:1;grid-row:4;display:grid;grid-template-columns:18px 1fr;grid-template-rows:18px 1fr;
   background:var(--chrome);min-width:0;min-height:0}
 #corner{background:var(--chrome-2);border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
 #rulerH{border-bottom:1px solid var(--rule);background:var(--chrome-2);display:block;width:100%;height:100%}
@@ -96,7 +105,7 @@ button,input,select{font:inherit;color:inherit}
 #hint{position:absolute;left:12px;bottom:9px;font-size:11.5px;color:var(--render-t3,var(--t3));pointer-events:none;
   user-select:none;max-width:74%}
 
-#panel{grid-column:2;grid-row:3/5;background:var(--chrome);border-left:1px solid var(--rule);
+#panel{grid-column:2;grid-row:4/6;background:var(--chrome);border-left:1px solid var(--rule);
   overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .sect{border-bottom:1px solid var(--rule);padding:9px 11px}
 .sect h2{margin:0 0 9px;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--t3);font-weight:400}
@@ -160,7 +169,7 @@ table.sched td.q{color:var(--t3)}
 .warn::before{content:'!';position:absolute;left:0;top:0;color:var(--t3);font-weight:500}
 .warn.ok::before{content:'·'}
 
-#status{grid-column:1;grid-row:4;border-top:1px solid var(--rule);background:var(--chrome);
+#status{grid-column:1;grid-row:5;border-top:1px solid var(--rule);background:var(--chrome);
   display:flex;align-items:center;gap:15px;padding:0 12px;font-size:11px;color:var(--t2);
   letter-spacing:.02em;overflow:hidden;white-space:nowrap}
 #status b{font-weight:500;color:var(--t1)}
@@ -169,19 +178,20 @@ table.sched td.q{color:var(--t3)}
 #drawer{display:none}
 
 @media (max-width:880px){
-  #app{grid-template-columns:1fr;grid-template-rows:auto 34px 1fr auto 24px}
+  #app{grid-template-columns:1fr;grid-template-rows:auto 30px 34px 1fr auto 24px}
   #ask{grid-column:1;grid-row:1;flex-wrap:wrap;padding:7px 11px;gap:7px}
   #ask .mark{display:none}
   #qwrap{flex:1 1 100%}
   #chips{flex:1 1 100%;overflow-x:auto;scrollbar-width:none}
   #chips::-webkit-scrollbar{display:none}
-  #opts{grid-column:1;grid-row:2;padding:0 11px}
-  #stage{grid-column:1;grid-row:3;min-height:0;grid-template-columns:1fr;grid-template-rows:1fr}
+  #catalog{grid-column:1;grid-row:2}
+  #opts{grid-column:1;grid-row:3;padding:0 11px}
+  #stage{grid-column:1;grid-row:4;min-height:0;grid-template-columns:1fr;grid-template-rows:1fr}
   #corner,#rulerH,#rulerV{display:none}
   #view{grid-column:1;grid-row:1}
-  #panel{position:static;grid-column:1;grid-row:4;width:auto;
+  #panel{position:static;grid-column:1;grid-row:5;width:auto;
     border-left:0;border-top:1px solid var(--rule);max-height:44vh}
-  #status{grid-column:1;grid-row:5;gap:11px;padding:0 11px;font-size:10px}
+  #status{grid-column:1;grid-row:6;gap:11px;padding:0 11px;font-size:10px}
   #status .wide{display:none}
   #opts .tname{display:none}
   #opts .ogrp{gap:5px;padding-right:0;margin-right:0;border-right:0}
@@ -226,6 +236,8 @@ table.sched td.q{color:var(--t3)}
     </span>
     <span id="chips"></span>
   </form>
+
+  <nav id="catalog" aria-label="The catalog"></nav>
 
   <div id="opts"></div>
 
@@ -467,6 +479,19 @@ const ARCH = {
   /* Not boxes. Each of these has its own solve in 3B, its own
      joinery and its own checks, and every part still comes off the
      same 18 mm sheet as the cabinets above. */
+
+  /* ── the nine, as drawn. Every one of these is his geometry,
+     resized, never rebuilt. ── */
+  sys_bookshelf_floor:{ W:1181, H:1727, D:305, base:'legs', chassis:'catalog', product:'bookshelf_floor', label:'Floor bookshelf' },
+  sys_bookshelf_wall: { W:1181, H:1238, D:305, base:'legs', chassis:'catalog', product:'bookshelf_wall', label:'Wall bookshelf' },
+  sys_coffee_table:   { W:610, H:457, D:610, base:'legs', chassis:'catalog', product:'coffee_table', label:'Coffee table' },
+  sys_console:        { W:1791, H:508, D:422, base:'legs', chassis:'catalog', product:'console_credenza', label:'Console credenza' },
+  sys_chair:          { W:457, H:740, D:580, base:'legs', chassis:'catalog', product:'dining_desk_chair', label:'Dining / desk chair' },
+  sys_table_2_2:      { W:1372, H:762, D:914, base:'legs', chassis:'catalog', product:'kitchen_table_2_2', label:'Kitchen table 2-2' },
+  sys_table_4:        { W:1219, H:762, D:1219, base:'legs', chassis:'catalog', product:'kitchen_table_4', label:'Kitchen table 4' },
+  sys_arm_chair:      { W:762, H:683, D:513, base:'legs', chassis:'catalog', product:'side_arm_chair', label:'Arm chair' },
+  sys_bedside:        { W:610, H:641, D:727, base:'legs', chassis:'catalog', product:'side_bedside_table', label:'Bedside table' },
+
   dining:    { W:1829, H:762,  D:914,  base:'legs', chassis:'sys-table', over:120, label:'Dining table' },
   worktable: { W:1600, H:762,  D:700,  base:'legs', chassis:'sys-table', over:80,  label:'Work table' },
   sidetable: { W:450,  H:500,  D:450,  base:'legs', chassis:'table', over:40,  label:'Side table' },
@@ -830,6 +855,7 @@ function fromAskFrame(a, A){
      was asked for. The system chassis needs the ask itself, so both
      the count and the fact that legs were mentioned at all survive. */
   S.nLeg = a.nLeg; S.saidLegs = !!a.flags.legs;
+  if(A.product) S.product = A.product;
   /* the count only counts if it was counting this */
   const NOUN = { chair:'chairs', stool:'stools', barstool:'stools', dining:'tables',
                  worktable:'tables', sidetable:'tables', bed:'beds', daybed:'beds' };
@@ -2099,11 +2125,52 @@ function fromSystem(S, make, spec){
   return finish(S, G2, parts, boxes, warn);
 }
 
+/* ── THE CATALOG ──────────────────────────────────────────────────
+   products.json is not a description of his pieces, it IS them: the
+   real outlines and planes lifted out of System.3dm, nine products,
+   73 panels. Everything below resizes those panels. Nothing here
+   rebuilds a piece from constants, which is the difference between
+   editing his design and drawing something that resembles it. */
+let CATALOG = null, CATALOG_ERR = null;
+fetch('products.json').then(r => r.json()).then(c => { CATALOG = c; if(typeof redraw === 'function') redraw(); })
+  .catch(e => { CATALOG_ERR = String(e); });
+
+function fromCatalog(S){
+  const parts = [], boxes = [], warn = [];
+  const { P, pan } = shop(parts, boxes);
+  const SY = window.SYSTEM;
+  const src = CATALOG && CATALOG.products.find(p => p.id === S.product);
+  if(!src || !SY){
+    warn.push(CATALOG_ERR ? 'The catalog did not load: ' + CATALOG_ERR
+                          : 'The catalog is still loading.');
+    return finish(S, frameG(S, {}), parts, boxes, warn);
+  }
+  const want = [S.W, S.D, S.H];
+  const r = SY.resize(src, want);
+  for(const q of r.panels){
+    const bb = SY.bounds(q.outline);
+    const p = P({ name:q.name || ('Panel ' + q.id), kind:q.kind || 'carcass',
+                  L:Math.round(bb.w), W:Math.round(bb.h), band:{ L1:true, L2:true } });
+    pan(p, { outline:q.outline, o:q.o, u:q.u, v:q.v, n:q.n, t:q.t, kind:q.kind || 'carcass' });
+  }
+  /* never report the figure that was asked for: read it back off the
+     panels, because some pieces cannot reach every figure exactly */
+  const got = SY.measure(r).size;
+  for(let c = 0; c < 3; c++){
+    if(Math.abs(got[c] - want[c]) > 1.5)
+      warn.push('You asked for ' + Math.round(want[c]) + ' mm ' + 'WDH'[c] +
+                ' and this piece comes out at ' + Math.round(got[c]) +
+                '. Its outer face is set by a part that overhangs, so that dimension does not follow the ends.');
+  }
+  return finish(S, frameG(S, { bayW:Math.round(got[0]) }), parts, boxes, warn);
+}
+
 const SYSCHASSIS = {
   'sys-chair': S => fromSystem(S, window.SYSTEM && window.SYSTEM.chair, {
       width: S.W, clear: S.W - 2*T - 2*41.3, seat: S.seat || undefined }),
   'sys-table': S => fromSystem(S, window.SYSTEM && window.SYSTEM.table, {
       width: S.W, depth: S.D, height: S.H }),
+  'catalog': fromCatalog,
   'sys-coffee': S => fromSystem(S, window.SYSTEM && window.SYSTEM.coffee, {
       width: S.W, depth: S.D, height: S.H,
       /* he draws side boards unless legs are asked for; asking for
@@ -3914,6 +3981,42 @@ const EXAMPLES = [
   'sideboard 1600 with drawers over doors',
   'coffee table 1100 x 400 x 600'
 ];
+/* ── THE CATALOG MENU ─────────────────────────────────────────────
+   The way in is the menu, not the search box. These nine are the
+   pieces he drew, and opening one loads his actual panels. The
+   search box is then a way to change the piece you are looking at,
+   which is what it is good at, rather than a way to conjure one out
+   of nothing. */
+function openProduct(key){
+  const A = ARCH[key]; if(!A) return;
+  const a = parseAsk(A.label);
+  a.arch = key; a.dims = {}; a.read = [];
+  S = fromAskFrame(a, A);
+  S.read = ['his panels out of the Rhino file, as drawn at ' +
+            A.W + ' \u00d7 ' + A.D + ' \u00d7 ' + A.H + ' mm',
+            'every size below moves the real outlines: nothing is rebuilt from a formula'];
+  CAM.zoom = 1; CAM.panx = 0; CAM.pany = 0; EXPLODE = 0;
+  resolve(); buildPanel(); refresh();
+  document.getElementById('q').value = '';
+  document.getElementById('q').placeholder = 'change the ' + A.label.toLowerCase() + '\u2026';
+  for(const el of document.querySelectorAll('.cat'))
+    el.setAttribute('aria-current', el.dataset.key === key ? 'true' : 'false');
+  say(A.label + ' \u00b7 ' + D.parts.length + ' parts \u00b7 ' +
+      D.sheets.length + ' sheet' + (D.sheets.length === 1 ? '' : 's'));
+}
+
+const catalogEl = document.getElementById('catalog');
+for(const key of Object.keys(ARCH)){
+  if(key.indexOf('sys_') !== 0) continue;
+  const A = ARCH[key];
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'cat'; b.dataset.key = key;
+  b.innerHTML = A.label.replace(/[<&]/g, '') +
+    '<em>' + Math.round(A.W) + '\u00d7' + Math.round(A.D) + '\u00d7' + Math.round(A.H) + '</em>';
+  b.addEventListener('click', () => openProduct(key));
+  catalogEl.appendChild(b);
+}
+
 const chips = document.getElementById('chips');
 for(const t of EXAMPLES.slice(0, 3)){
   const b = document.createElement('button');

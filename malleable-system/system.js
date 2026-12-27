@@ -293,4 +293,94 @@ function table(S){
 root.SYSTEM.coffee = coffee;
 root.SYSTEM.table = table;
 
+/* ── PARAMETRIC, ON THE REAL PANELS ───────────────────────────────
+   Not a reconstruction. products.json holds the actual outlines and
+   planes out of System.3dm, and this resizes THOSE. A panel is never
+   replaced by an idealised one, so a rake stays a rake and a wedge
+   stays the wedge he drew.
+
+   Two rules, and they fall out of the material rather than taste:
+
+   1. A panel whose face looks along the axis you are changing is an
+      END or a DIVIDER. It does not stretch; it MOVES. Stretching it
+      would change a thickness, and there is only one thickness in
+      this system.
+
+   2. Any other panel SPANS the axis, so its outline stretches along
+      that axis's projection into the panel's own plane. Moving the
+      corners in-plane is what keeps a raked back raked: pull its top
+      and the board gets longer along its own lean, which is what a
+      longer back actually is.
+
+   The map keeps one thickness at each end and stretches what is
+   between, so the clear opening tracks the size asked for and the
+   end panels stay the thickness they are cut at. */
+
+function remap(a, from, to, T){
+  if(from <= 2*T || to <= 2*T) return a*(to/from);
+  if(a <= T) return a;
+  if(a >= from - T) return to - (from - a);
+  return T + (a - T)*(to - 2*T)/(from - 2*T);
+}
+
+function resize(product, want){
+  const T = product.panels.length ? product.panels[0].t : G.T;
+  const out = JSON.parse(JSON.stringify(product));
+  for(let ax = 0; ax < 3; ax++){
+    const from = out.size[ax], to = (want && want[ax]) || from;
+    if(!to || Math.abs(to - from) < 1e-6) continue;
+    for(const p of out.panels){
+      const au = p.u[ax], av = p.v[ax], an = p.n[ax], s = au*au + av*av;
+      /* does this panel actually span the dimension being changed?
+         Not an angle test: a leg blade turned 45 in plan has a face
+         half-pointing down every axis and still spans none of them.
+         What decides is how much of the piece the panel reaches
+         across. Something that reaches across it grows with it;
+         something that does not just moves. */
+      let a0 = 1e9, a1 = -1e9;
+      for(const [uu, vv] of p.outline) for(const t of [0, p.t]){
+        const a = p.o[ax] + au*uu + av*vv + an*t;
+        if(a < a0) a0 = a; if(a > a1) a1 = a;
+      }
+      /* the rule was decided when the product was extracted, by
+         looking at whether a divider stands at each end. Fall back to
+         the span test only for a panel that carries no rule. */
+      const rule = (p.fit && p.fit[ax]) || ((a1 - a0 >= 0.6*from) ? 'stretch' : 'move');
+      if(rule === 'stretch' && s > 1e-9){
+        p.outline = p.outline.map(([uu, vv]) => {
+          const a = p.o[ax] + au*uu + av*vv;
+          const k = (remap(a, from, to, T) - a)/s;
+          return [+(uu + au*k).toFixed(4), +(vv + av*k).toFixed(4)];
+        });
+      } else {
+        const mid = (a0 + a1)/2;
+        p.o[ax] += remap(mid, from, to, T) - mid;
+      }
+    }
+    out.size[ax] = to;
+  }
+  return out;
+}
+
+/* what the piece actually measures once resized - never trusted from
+   the figure asked for, always read back off the panels */
+function measure(product){
+  let lo = [ 1e9, 1e9, 1e9], hi = [-1e9,-1e9,-1e9], th = new Set();
+  for(const p of product.panels){
+    th.add(+p.t.toFixed(3));
+    for(const [uu,vv] of p.outline) for(const t of [0, p.t]){
+      for(let c = 0; c < 3; c++){
+        const w = p.o[c] + p.u[c]*uu + p.v[c]*vv + p.n[c]*t;
+        if(w < lo[c]) lo[c] = w;
+        if(w > hi[c]) hi[c] = w;
+      }
+    }
+  }
+  return { size:[0,1,2].map(c => +(hi[c]-lo[c]).toFixed(2)), thicknesses:[...th], parts:product.panels.length };
+}
+
+root.SYSTEM.resize = resize;
+root.SYSTEM.measure = measure;
+root.SYSTEM.remap = remap;
+
 })(typeof window !== 'undefined' ? window : globalThis);
