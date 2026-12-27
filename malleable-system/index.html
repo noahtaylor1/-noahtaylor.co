@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <script src="/tint.js"></script>
 <script src="vendor/fflate.min.js"></script>
+<script src="system.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Malleable System — Storage</title>
 <style>
@@ -456,7 +457,7 @@ const ARCH = {
   desk:      { W:1400, H:740,  D:700, base:'legs',   bay:460, fill:'drawers', label:'Desk', drawers:3, deck:true },
   wardrobe:  { W:1000, H:2100, D:600, base:'plinth', bay:500, fill:'hang',    label:'Wardrobe' },
   vanity:    { W:900,  H:800,  D:500, base:'plinth', bay:450, fill:'door',    label:'Vanity' },
-  coffee:    { W:1100, H:400,  D:600, base:'legs',   bay:550, fill:'open',    label:'Coffee table', deck:true },
+  coffee:    { W:1219, H:457,  D:559,  base:'legs',   bay:550, fill:'open',    chassis:'sys-coffee', label:'Coffee table' },
   bench:     { W:1200, H:450,  D:400, base:'plinth', bay:400, fill:'open',    label:'Bench', deck:true },
   shoe:      { W:900,  H:1000, D:350, base:'plinth', bay:450, fill:'door',    label:'Shoe cabinet' },
   filing:    { W:900,  H:740,  D:600, base:'plinth', bay:450, fill:'file',    label:'Filing cabinet', drawers:2 },
@@ -466,10 +467,10 @@ const ARCH = {
   /* Not boxes. Each of these has its own solve in 3B, its own
      joinery and its own checks, and every part still comes off the
      same 18 mm sheet as the cabinets above. */
-  dining:    { W:1800, H:740,  D:900,  base:'legs', chassis:'table', over:120, label:'Dining table' },
-  worktable: { W:1600, H:740,  D:700,  base:'legs', chassis:'table', over:80,  label:'Work table' },
+  dining:    { W:1829, H:762,  D:914,  base:'legs', chassis:'sys-table', over:120, label:'Dining table' },
+  worktable: { W:1600, H:762,  D:700,  base:'legs', chassis:'sys-table', over:80,  label:'Work table' },
   sidetable: { W:450,  H:500,  D:450,  base:'legs', chassis:'table', over:40,  label:'Side table' },
-  chair:     { W:440,  H:820,  D:480,  base:'legs', chassis:'chair', seat:440, label:'Chair' },
+  chair:     { W:457,  H:748,  D:579,  base:'legs', chassis:'sys-chair', seat:460, label:'Chair' },
   stool:     { W:380,  H:460,  D:340,  base:'legs', chassis:'chair', seat:460, noback:true, label:'Stool' },
   barstool:  { W:400,  H:760,  D:380,  base:'legs', chassis:'chair', seat:760, noback:true, label:'Bar stool' },
   bed:       { W:1436, H:900,  D:2018, base:'legs', chassis:'bed',  size:'double', label:'Bed' },
@@ -825,6 +826,10 @@ function fromAskFrame(a, A){
     notes:[], read:a.read.slice(), dropped:a.dropped.slice(), feats:a.feats, flags:a.flags
   };
   if(a.nLeg >= 3) S.feet = clamp(Math.round(a.nLeg/2), 1, 4);
+  /* feet above is a count of foot bites per end, which halves what
+     was asked for. The system chassis needs the ask itself, so both
+     the count and the fact that legs were mentioned at all survive. */
+  S.nLeg = a.nLeg; S.saidLegs = !!a.flags.legs;
   /* the count only counts if it was counting this */
   const NOUN = { chair:'chairs', stool:'stools', barstool:'stools', dining:'tables',
                  worktable:'tables', sidetable:'tables', bed:'beds', daybed:'beds' };
@@ -845,6 +850,24 @@ function fromAskFrame(a, A){
     if(a.dims.H === undefined && A.noback) S.H = S.seat;
     if(a.dims.H !== undefined && A.noback) S.seat = S.H;
     S.read.push('two slab sides with the seat housed into both and rails front and back');
+  }
+
+  if(A.chassis === 'sys-table'){
+    S.read.push('a top on two trestle ends held ' + (window.SYSTEM ? (window.SYSTEM.G.TRESTLE_CLEAR/25.4).toFixed(0) : '3') +
+                ' in clear of every edge, tied by a spine');
+  }
+
+  if(A.chassis === 'sys-chair'){
+    S.seat = A.seat;
+    S.read.push('two shaped sides, a seat falling 4 degrees to the rear and a back raked 10 degrees lying flat on both posts');
+  }
+
+  if(A.chassis === 'sys-coffee'){
+    /* foot bites are a box-chassis idea: a board with pieces cut out
+       of its bottom edge. A blade is not that, so the line goes. */
+    if(S.saidLegs) S.read = S.read.filter(r => !/feet, so .* at each end/.test(r));
+    S.read.push(S.saidLegs ? 'four blades, three quarters by six, each turned 45 degrees in plan'
+                           : 'two side boards left uncut, which is the default unless legs are asked for');
   }
 
   if(A.chassis === 'bed'){
@@ -1132,7 +1155,16 @@ function shop(parts, boxes){
       put({ z0:hole.b0, z1:hole.b1, x0:hole.a1 });
     }
   };
-  return { P, bore, groove, pocket, box, deco, boxHole };
+  /* a SHAPED panel: an outline in its own plane, extruded by the
+     sheet thickness. This is the only way a raked back or a blade
+     turned in plan can be drawn truthfully rather than as the box
+     that contains it. */
+  const pan = (p, pl) => {
+    const b = { poly:pl.outline, o:pl.o, u:pl.u, v:pl.v, n:pl.n, t:pl.t,
+                kind:pl.kind || p.kind, name:p.name };
+    p.place.push(b); boxes.push(b); return b;
+  };
+  return { P, bore, groove, pocket, box, deco, boxHole, pan };
 }
 
 /* ── the last bench pass ─────────────────────────────────────────
@@ -2035,7 +2067,54 @@ function buildBed(S){
   return finish(S, G, parts, boxes, warn);
 }
 
-const CHASSIS = { table:buildTable, chair:buildChair, bed:buildBed };
+/* ── 3C · THE SYSTEM CHASSIS ──────────────────────────────────────
+   Storage is orthogonal and the box chassis above builds it right.
+   These three are not boxes. They come out of system.js, which holds
+   the grammar measured off the designer's own Rhino primitives, and
+   they are placed as shaped panels rather than as the boxes that
+   would contain them. A raked back drawn as a box is a lie that
+   survives all the way to the cut file, which is how the last set
+   went wrong. */
+function fromSystem(S, make, spec){
+  const parts = [], boxes = [], warn = [];
+  const { P, pan } = shop(parts, boxes);
+  const SY = window.SYSTEM;
+  if(!SY){ warn.push('system.js did not load, so this piece cannot be built in the designer\'s grammar.');
+           return finish(S, frameG(S, {}), parts, boxes, warn); }
+  const r = make(spec);
+  for(const sp of r.parts){
+    const bb = SY.bounds(sp.outline);
+    const p = P({ name:sp.name, kind:sp.kind, L:Math.round(bb.w), W:Math.round(bb.h),
+                  band:{ L1:true, L2:true }, note:sp.note, shaped:sp.outline });
+    pan(p, sp);
+  }
+  const f = r.facts || {};
+  const G2 = frameG(S, { seatZ:f.seatFront, bayW:Math.round(f.bay || (S.W - 2*T)) });
+  if(f.tuck !== undefined && f.tuck < 6)
+    warn.push('The back finishes ' + (f.tuck/25.4).toFixed(2) + ' in under the table top. It will catch on the edge: this chair does not tuck.');
+  if(f.knee !== undefined && f.knee < 254)
+    warn.push('Knee clearance is ' + (f.knee/25.4).toFixed(1) + ' in. A seated person wants 10 to 12.');
+  if(f.hip !== undefined && (f.hip < 95 || f.hip > 105))
+    warn.push('The seat to back angle is ' + f.hip.toFixed(0) + ' degrees. Dining wants 95 to 105.');
+  return finish(S, G2, parts, boxes, warn);
+}
+
+const SYSCHASSIS = {
+  'sys-chair': S => fromSystem(S, window.SYSTEM && window.SYSTEM.chair, {
+      width: S.W, clear: S.W - 2*T - 2*41.3, seat: S.seat || undefined }),
+  'sys-table': S => fromSystem(S, window.SYSTEM && window.SYSTEM.table, {
+      width: S.W, depth: S.D, height: S.H }),
+  'sys-coffee': S => fromSystem(S, window.SYSTEM && window.SYSTEM.coffee, {
+      width: S.W, depth: S.D, height: S.H,
+      /* he draws side boards unless legs are asked for; asking for
+         three or more feet is asking for legs, and in this system a
+         leg is a blade turned 45 in plan, not a board with bites */
+      legs: (S.legs === 'blades' || S.saidLegs || S.nLeg >= 3) ? 'blades' : 'boards' })
+};
+
+const CHASSIS = Object.assign(
+  { table:buildTable, chair:buildChair, bed:buildBed },
+  SYSCHASSIS);
 
 /* mattresses, because a bed is a hole that one has to fit */
 const MATT = {
@@ -2357,11 +2436,45 @@ const xform = (m, p) => {
 const CAM = { yaw:-37*Math.PI/180, pitch:22*Math.PI/180, zoom:1, panx:0, pany:0 };
 let MVP = I4(), VIEWPORT = { w:1, h:1 };
 
+/* extrude one shaped panel: two caps from an ear-clipped outline,
+   a quad up every edge, and the outline drawn twice for the wires */
+function meshPoly(b, F, E, explode){
+  const SY = window.SYSTEM; if(!SY) return;
+  const push = (arr, p, n) => { arr.push(p[0], p[1], p[2], n[0], n[1], n[2]); };
+  const dz = explode > 0 && b.kind === 'shelf' ? explode*90 : 0;
+  const dy = explode > 0 && b.kind === 'back'  ? explode*160 : 0;
+  const W = (uu, vv, t) => toW([
+    b.o[0] + b.u[0]*uu + b.v[0]*vv + b.n[0]*t,
+    b.o[1] + b.u[1]*uu + b.v[1]*vv + b.n[1]*t + dy,
+    b.o[2] + b.u[2]*uu + b.v[2]*vv + b.n[2]*t + dz]);
+  const ol = b.poly, m = ol.length, tri = SY.triangulate(ol);
+  const nml = [b.n[0], b.n[2], -b.n[1]];
+  const neg = [-nml[0], -nml[1], -nml[2]];
+  for(const [a, c, d] of tri){
+    for(const i of [a, c, d]) push(F, W(ol[i][0], ol[i][1], b.t), nml);
+    for(const i of [a, d, c]) push(F, W(ol[i][0], ol[i][1], 0),   neg);
+  }
+  for(let i = 0; i < m; i++){
+    const j = (i + 1) % m;
+    const p0 = W(ol[i][0], ol[i][1], 0),   p1 = W(ol[j][0], ol[j][1], 0);
+    const p2 = W(ol[j][0], ol[j][1], b.t), p3 = W(ol[i][0], ol[i][1], b.t);
+    const e = [ol[j][0]-ol[i][0], ol[j][1]-ol[i][1]];
+    const L = Math.hypot(e[0], e[1]) || 1;
+    const sn = [0,1,2].map(c => (b.u[c]*e[1] - b.v[c]*e[0])/L);
+    const fn = [sn[0], sn[2], -sn[1]];
+    for(const p of [p0, p1, p2, p0, p2, p3]) push(F, p, fn);
+    push(E, p0, [0,0,0]); push(E, p1, [0,0,0]);
+    push(E, p3, [0,0,0]); push(E, p2, [0,0,0]);
+    push(E, p0, [0,0,0]); push(E, p3, [0,0,0]);
+  }
+}
+
 function buildMesh(boxes, S, explode){
   if(!gl) return;
   const F = [], E = [];
   const push = (arr, p, n) => { arr.push(p[0], p[1], p[2], n[0], n[1], n[2]); };
   for(const b of boxes){
+    if(b.poly){ meshPoly(b, F, E, explode); continue; }
     let dy = 0, dz = 0;
     if(explode > 0){
       if(b.kind === 'face') dy = -explode*220;
