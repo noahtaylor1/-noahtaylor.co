@@ -60,10 +60,22 @@ for name, items in sorted(prods.items()):
     psize = [max(w[c] for w in pts) - lo[c] for c in range(3)]
 
     def divider_at(pid, ax, a):
+        # What bounds a shelf is a MEMBER: anything thin along this
+        # axis. Testing the face normal instead missed the coffee and
+        # table-4 leg blades, which stand at 45 degrees in plan, so
+        # the shelf between them was filed as unable to stretch and
+        # the table could not be made smaller than its own shelf.
         for oid, r in items:
             if oid == pid: continue
-            if abs(r['normal'][ax]) < 0.9: continue
             r0, r1 = ext[oid][ax]
+            if (r1 - r0) > 0.25*psize[ax]: continue
+            # It must bound this panel, not BE it. The coffee table
+            # has two blades at each corner, so each was reading the
+            # other as the divider at both its ends and filing itself
+            # as able to stretch. A real bound does not straddle the
+            # middle of what it bounds.
+            mid = (ext[pid][ax][0] + ext[pid][ax][1])/2
+            if r0 - 2/MM <= mid <= r1 + 2/MM: continue
             if r0 - 2/MM <= a <= r1 + 2/MM: return True
         return False
 
@@ -76,6 +88,12 @@ for name, items in sorted(prods.items()):
             frac = (a1 - a0)/psize[ax] if psize[ax] else 0
             if inpl < 1e-9:   rules.append('move')
             elif frac >= 0.6: rules.append('stretch')
+            # A panel reaching across two fifths of the piece is
+            # structure, not a member: a trestle leg that long, or a
+            # door that tall, grows with the piece. Leaving them out
+            # meant table 4 could not be made smaller than its own
+            # legs and the console not shorter than its own door.
+            elif frac >= 0.4 and inpl > 0.25: rules.append('stretch')
             else: rules.append('stretch' if (divider_at(pid, ax, a0) and
                                              divider_at(pid, ax, a1)) else 'move')
         span[pid] = rules
@@ -146,6 +164,7 @@ for name, items in sorted(prods.items()):
         'panels': panels,
         'size': [round((max(p[c] for p in pts)-lo[c])*MM, 1) for c in range(3)],
         'parts': len(panels),
+        'fixed': name in ('dining_desk_chair', 'side_arm_chair'),
         'drawnWith': (seated.get(name, 0)//4) or None
     })
 

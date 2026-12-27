@@ -323,39 +323,102 @@ function remap(a, from, to, T){
   return T + (a - T)*(to - 2*T)/(from - 2*T);
 }
 
+/* ── RESIZE BY CONTROL POINTS ─────────────────────────────────────
+   Not a scale. Scaling multiplies every coordinate by the same
+   factor, which is why the coffee table fell apart: its lower deck
+   sits 7 mm inside the outer face of each leg blade, and a scale
+   turns that 7 mm into 17 mm of overhang with the leg nowhere near
+   the corner it is supposed to meet.
+
+   What actually happens when a piece gets bigger is that the MEMBERS
+   keep their size and the SPANS between them absorb the change. A
+   leg is a leg at any width. A thickness is one thickness. A reveal
+   someone drew at 7 mm is 7 mm.
+
+   So the members are the control points. Each one that sits against
+   an outside edge keeps its distance from that edge. Each one inside
+   rides along. Their faces become the knots of a piecewise map, and
+   every other panel's corners are carried through that map. A corner
+   that sat 7 mm inside a blade still sits 7 mm inside it, because
+   the blade's two faces are knots and the corner interpolates
+   between them.
+
+   This is also what keeps joinery honest: two parts that met before
+   still meet, without anyone listing the joints. */
+
+function pwl(knots){
+  const k = knots.slice().sort((p, q) => p[0] - q[0]);
+  const x = [], y = [];
+  for(const [a, b] of k){
+    if(x.length && Math.abs(a - x[x.length-1]) < 1e-6){ y[y.length-1] = Math.max(y[y.length-1], b); continue; }
+    if(x.length && b < y[y.length-1]) continue;          // keep it monotonic
+    x.push(a); y.push(b);
+  }
+  return a => {
+    if(a <= x[0]) return y[0] + (a - x[0]);
+    const n = x.length;
+    if(a >= x[n-1]) return y[n-1] + (a - x[n-1]);
+    let i = 0; while(i < n - 2 && a > x[i+1]) i++;
+    const w = x[i+1] - x[i];
+    return w < 1e-9 ? y[i] : y[i] + (a - x[i])*(y[i+1] - y[i])/w;
+  };
+}
+
 function resize(product, want){
   const T = product.panels.length ? product.panels[0].t : G.T;
   const out = JSON.parse(JSON.stringify(product));
+
   for(let ax = 0; ax < 3; ax++){
     const from = out.size[ax], to = (want && want[ax]) || from;
     if(!to || Math.abs(to - from) < 1e-6) continue;
-    for(const p of out.panels){
-      const au = p.u[ax], av = p.v[ax], an = p.n[ax], s = au*au + av*av;
-      /* does this panel actually span the dimension being changed?
-         Not an angle test: a leg blade turned 45 in plan has a face
-         half-pointing down every axis and still spans none of them.
-         What decides is how much of the piece the panel reaches
-         across. Something that reaches across it grows with it;
-         something that does not just moves. */
+
+    const E = out.panels.map(p => {
       let a0 = 1e9, a1 = -1e9;
       for(const [uu, vv] of p.outline) for(const t of [0, p.t]){
-        const a = p.o[ax] + au*uu + av*vv + an*t;
+        const a = p.o[ax] + p.u[ax]*uu + p.v[ax]*vv + p.n[ax]*t;
         if(a < a0) a0 = a; if(a > a1) a1 = a;
       }
-      /* the rule was decided when the product was extracted, by
-         looking at whether a divider stands at each end. Fall back to
-         the span test only for a panel that carries no rule. */
-      const rule = (p.fit && p.fit[ax]) || ((a1 - a0 >= 0.6*from) ? 'stretch' : 'move');
-      if(rule === 'stretch' && s > 1e-9){
-        p.outline = p.outline.map(([uu, vv]) => {
-          const a = p.o[ax] + au*uu + av*vv;
-          const k = (remap(a, from, to, T) - a)/s;
-          return [+(uu + au*k).toFixed(4), +(vv + av*k).toFixed(4)];
-        });
-      } else {
-        const mid = (a0 + a1)/2;
-        p.o[ax] += remap(mid, from, to, T) - mid;
-      }
+      return [a0, a1];
+    });
+    const isMember = out.panels.map((p, i) => {
+      const s = p.u[ax]*p.u[ax] + p.v[ax]*p.v[ax];
+      return s < 1e-9 || ((p.fit && p.fit[ax]) || 'move') === 'move';
+    });
+
+    /* a member standing against an outside edge keeps its distance
+       from that edge: that gap is a constant someone drew */
+    const near = Math.max(2*T, 0.12*from);
+    const knots = [[0, 0], [from, to]];
+    const put = new Array(out.panels.length).fill(null);
+    for(let i = 0; i < out.panels.length; i++){
+      if(!isMember[i]) continue;
+      const [a0, a1] = E[i], d0 = a0, d1 = from - a1;
+      if(Math.min(d0, d1) > near) continue;
+      const n0 = d0 <= d1 ? d0 : to - d1 - (a1 - a0);
+      put[i] = n0 - a0;
+      knots.push([a0, n0], [a1, n0 + (a1 - a0)]);
+    }
+
+    /* members further in ride on the map the edge ones make */
+    let M = pwl(knots);
+    for(let i = 0; i < out.panels.length; i++){
+      if(!isMember[i] || put[i] !== null) continue;
+      const mid = (E[i][0] + E[i][1])/2, sh = M(mid) - mid;
+      put[i] = sh;
+      knots.push([E[i][0], E[i][0] + sh], [E[i][1], E[i][1] + sh]);
+    }
+    M = pwl(knots);
+
+    for(let i = 0; i < out.panels.length; i++){
+      const p = out.panels[i];
+      if(isMember[i]){ p.o[ax] += put[i]; continue; }
+      const au = p.u[ax], av = p.v[ax], s = au*au + av*av;
+      if(s < 1e-9){ p.o[ax] += M(E[i][0]) - E[i][0]; continue; }
+      p.outline = p.outline.map(([uu, vv]) => {
+        const a = p.o[ax] + au*uu + av*vv;
+        const k = (M(a) - a)/s;
+        return [+(uu + au*k).toFixed(4), +(vv + av*k).toFixed(4)];
+      });
     }
     out.size[ax] = to;
   }
@@ -379,7 +442,35 @@ function measure(product){
   return { size:[0,1,2].map(c => +(hi[c]-lo[c]).toFixed(2)), thicknesses:[...th], parts:product.panels.length };
 }
 
+/* A raked panel is measured at its faces, not its mid plane, so the
+   thickness leans into the figure: moving a corner to the right mid
+   plane height leaves the solid a millimetre or two out, and the
+   error grows with the piece. Rather than model that, ask what came
+   out and aim off by the difference. It is near linear, so twice is
+   always enough. */
+function fit(product, want, passes){
+  const err = o => {
+    const g = measure(o).size; let w = 0;
+    for(let c = 0; c < 3; c++) if(want && want[c]) w = Math.max(w, Math.abs(want[c] - g[c]));
+    return w;
+  };
+  let aim = (want || []).slice(), best = resize(product, aim), bestE = err(best);
+  for(let n = 0; n < (passes === undefined ? 3 : passes) && bestE >= 0.25; n++){
+    const got = measure(best).size;
+    for(let c = 0; c < 3; c++) if(aim[c]) aim[c] += want[c] - got[c];
+    const t = resize(product, aim), e = err(t);
+    /* a figure can be out of reach: a piece cannot be narrower than
+       a part of it that does not stretch. Aiming off then runs away,
+       so keep the closest answer and stop. */
+    if(e >= bestE - 1e-6) break;
+    best = t; bestE = e;
+  }
+  return best;
+}
+
 root.SYSTEM.resize = resize;
+root.SYSTEM.fit = fit;
+root.SYSTEM.pwl = pwl;
 root.SYSTEM.measure = measure;
 root.SYSTEM.remap = remap;
 

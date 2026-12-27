@@ -2154,7 +2154,7 @@ function fromCatalog(S){
     return finish(S, frameG(S, {}), parts, boxes, warn);
   }
   const want = [S.W, S.D, S.H];
-  const r = SY.resize(src, want);
+  const r = (SY.fit || SY.resize)(src, want);
   for(const q of r.panels){
     const bb = SY.bounds(q.outline);
     const p = P({ name:q.name || ('Panel ' + q.id), kind:q.kind || 'carcass',
@@ -2163,6 +2163,7 @@ function fromCatalog(S){
   }
   /* never report the figure that was asked for: read it back off the
      panels, because some pieces cannot reach every figure exactly */
+  S.fixedSize = !!src.fixed;
   const got = SY.measure(r).size;
   for(let c = 0; c < 3; c++){
     if(Math.abs(got[c] - want[c]) > 1.5)
@@ -2931,6 +2932,18 @@ function buildPanel(){
 
   /* ── size ────────────────────────────────────────────────────── */
   const s1 = sect('Size');
+  /* some pieces are not adjustable. The chairs are drawn once and
+     stay drawn: their angles, the hip angle and the way the back
+     lies on the posts all hold each other, and sliding a width is
+     not a thing anybody wants to do to them. Saying so is better
+     than offering a control that should not be touched. */
+  if(S.fixedSize){
+    const n = el('p', 'hint');
+    n.textContent = 'Drawn once, at ' + Math.round(S.W) + ' \u00d7 ' + Math.round(S.D) +
+      ' \u00d7 ' + Math.round(S.H) + ' mm. This one is not adjustable: the seat slope, the ' +
+      'back rake and the way the back sits on the posts hold each other, so it is cut as drawn.';
+    s1.appendChild(n);
+  } else {
   /* a bed is 2 m deep and a chair is 480: the sliders have to know
      which of the two they are on */
   const lim = S.chassis === 'bed'   ? { W:[800, 2100], H:[300, 1400], D:[1700, 2250] }
@@ -2940,6 +2953,7 @@ function buildPanel(){
   numSlider(s1, 'Width',  () => S.W, v => S.W = v, lim.W[0], lim.W[1], 5);
   numSlider(s1, 'Height', () => S.H, v => S.H = v, lim.H[0], lim.H[1], 5);
   numSlider(s1, 'Depth',  () => S.D, v => S.D = v, lim.D[0], lim.D[1], 5);
+  }
 
   /* ── form, for the chassis that have no bays ─────────────────── */
   if(S.chassis !== 'box'){
