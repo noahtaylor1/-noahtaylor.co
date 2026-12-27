@@ -246,13 +246,17 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    a twelve inch box with one drawer in it to a cabinet that fills a
    wall, and it is the same object all the way up.
 
-   One thickness of sheet makes every piece. The uprights run past the
-   bottom deck to the floor, and that is the legs. The decks are housed
-   in the uprights, every divider and shelf is housed in whatever it
-   lands on, and every housing is the same cut: a dado one third of the
-   thickness deep, run clean through from front to back. A third,
-   because a divider above a deck and another below it can then land on
-   the same line and still leave a third of the sheet between them.
+   One thickness of sheet makes every piece, and every piece is a plain
+   rectangle. The uprights run past the bottom deck to the floor, and
+   that is the legs. Everything else stands square against whatever
+   bounds it and is held there by dowels, half in the end of the one
+   and half in the face of the other, all of them blind. Put together,
+   there is nothing to see but the seam.
+
+   Two panels often land on the same line from either side of a third,
+   and there is not the thickness for two dowels nose to nose. So on any
+   panel that is met from both sides the dowels keep to a one inch
+   grid, and the grid on the one face is half an inch off the other.
 
    THE CHAMBERS are a tree. A chamber can be split side by side or one
    over another, and either half split again; a split is a panel, and
@@ -262,7 +266,7 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
 
    THE DRAWER is as the design file has it: a front and a back the size
    of the chamber less a sixteenth all round, flush with the front and
-   the rear of the case. The sides and the bottom join the two, dadoed
+   the rear of the case. The sides and the bottom join the two, dowelled
    like everything else.
 
    One scene unit is one inch, because the design files are in inches.
@@ -282,7 +286,9 @@ const MAXCH = 120;
 const SHEETS = { '4x8':{ name:'4 × 8', L:96, W:48 }, '5x10':{ name:'5 × 10', L:120, W:60 } };
 const EDGE = 1/4;              // kept clear round the sheet
 const GAP  = 1/2;              // and between one part and the next
-const OVER = 1/4;              // a dado runs this far off the edge it leaves by
+/* the dowel: 8 x 30 mm, the flat-pack one, or 6 x 30 in thin sheet */
+const DOWLEN = 30/IN;
+const INSET = 1.25, PITCH = 6;  // from the end of a joint, and the most between two
 
 const RAD = Math.PI/180;
 const FACES = { F:{az:0,   name:'FRONT'},
@@ -317,14 +323,18 @@ const PRESETS = [
 ];
 
 const S = {
-  W:41.25, D:18, H:18, foot:5.25, t:0.75, fit:0.01,
+  W:41.25, D:18, H:18, foot:5.25, t:0.75,
   sheet:'4x8', back:true, lip:false,
   tree:null, sel:0,
   apart:0,                       // the pieces drawn off one another
   face:null, plan:false, col:null,
   az:45*RAD, el:35.264*RAD, scale:60, tx:0, ty:0, tz:9
 };
-const dado = () => S.t/3;
+const dowMM   = () => S.t >= 0.65 ? 8 : 6;
+const dowD    = () => dowMM()/IN;
+const dowIn   = () => Math.min(1/2, S.t*2/3);        // how much of it goes in the face
+const faceDeep = () => dowIn() + 1/32;               // and the holes, with room for glue
+const edgeDeep = () => DOWLEN - dowIn() + 1/16;
 
 const FIN = (window.Finish && window.Finish.list) || [{ name:'Raw', hex:null }];
 const finName = h => (FIN.find(c => c.hex === h) || FIN[0]).name;
@@ -390,7 +400,7 @@ function find(id){ let r = null; walk(S.tree, (n,p,i) => { if(n.id === id) r = {
 const stock = () => SHEETS[S.sheet];
 /* the longest piece a sheet will give, and the case that makes */
 const longest = () => stock().L - EDGE*2;
-const wMax = () => Math.min(stock().L, longest() + 2*S.t - 2*dado());
+const wMax = () => Math.min(stock().L, longest() + 2*S.t);
 const hMax = () => longest();
 const wMinNow = () => Math.max(WMIN, minOf(S.tree, 'x') + 2*S.t);
 const hMinNow = () => Math.max(HMIN, S.foot + 2*S.t + minOf(S.tree, 'z'));
@@ -398,37 +408,54 @@ const footMax = () => Math.min(FOOTMAX, S.H - 2*S.t - minOf(S.tree, 'z'));
 
 /* ══════════════════════════════════════════════════════════════════
    2 · PIECES
-   A piece is a box in the world, a thickness axis, a grain axis and
-   the boxes cut out of it. A joint is never described twice: the
-   tongue is a box, and the dado is whatever that box takes out of the
-   piece it runs into.
+   A piece is a box in the world, a thickness axis, a grain axis, the
+   holes in its faces and the holes in its ends. A joint is never
+   described twice: the end of one piece against the face of another is
+   enough to say where every dowel goes, and both sets of holes come
+   from the same dowels.
    ══════════════════════════════════════════════════════════════════ */
 let parts = [], cells = [], spans = 0;
 const parted = (name, role, n, g, lo, hi, x) =>
-  Object.assign({ name, role, n, g, lo, hi, cuts:[], leaf:0, node:0, i:0, off:[0,0,0] }, x || {});
-function house(into, by){
-  const lo = [0,1,2].map(k => Math.max(into.lo[k], by.lo[k]));
-  const hi = [0,1,2].map(k => Math.min(into.hi[k], by.hi[k]));
-  if(hi.some((h,k) => h - lo[k] < 1e-6)) return;
-  into.cuts.push({ lo, hi, wide:by.n });
+  Object.assign({ name, role, n, g, lo, hi, holes:[], ends:[], leaf:0, node:0, i:0, off:[0,0,0] }, x || {});
+/* the end of 'by' stands against a face of 'into' */
+function join(into, by){
+  const a = into.n, k = 3 - a - by.n;                  // through the face, and along the joint
+  const s = (by.lo[a]+by.hi[a]) > (into.lo[a]+into.hi[a]) ? 1 : -1;
+  const lo = Math.max(into.lo[k], by.lo[k]), hi = Math.min(into.hi[k], by.hi[k]), len = hi-lo;
+  const m = Math.min(INSET, len/4), n = Math.max(2, Math.ceil((len-2*m)/PITCH)+1);
+  const both = into.role === 'div' || into.role === 'bottom', shift = s > 0 ? 0 : 0.5;
+  const at = [];
+  for(let i=0;i<n;i++){
+    let v = lo + m + (len-2*m)*i/(n-1);
+    if(both){
+      const o = -S.D/2*(k === 1) - S.W/2*(k === 0) + shift;      // counted from front, left, floor
+      v = clamp(Math.round(v-o), Math.ceil(lo+m-o-1e-6), Math.floor(hi-m-o+1e-6)) + o;
+    }
+    if(!at.length || v - at[at.length-1] > 0.5) at.push(v);
+  }
+  for(const v of at){
+    const p = [0,0,0];
+    p[a] = s > 0 ? into.hi[a] : into.lo[a]; p[k] = v; p[by.n] = (by.lo[by.n]+by.hi[by.n])/2;
+    into.holes.push({ p, a, s }); by.ends.push({ p, a, s });
+  }
 }
 function build(){
-  const { W, D, H, foot, t } = S, d = dado();
+  const { W, D, H, foot, t } = S;
   const x0 = -W/2, x1 = W/2, f = -D/2, b = D/2;
   parts = []; cells = []; spans = 0;
   const add = p => { parts.push(p); return p; };
   const L = add(parted('Side', 'side', 0, 2, [x0,f,0], [x0+t,b,H]));
   const R = add(parted('Side', 'side', 0, 2, [x1-t,f,0], [x1,b,H]));
   const deck = (role, z) => {
-    const p = add(parted('Deck', role, 2, 0, [x0+t-d,f,z], [x1-t+d,b,z+t]));
-    house(L, p); house(R, p); return p;
+    const p = add(parted('Deck', role, 2, 0, [x0+t,f,z], [x1-t,b,z+t]));
+    join(L, p); join(R, p); return p;
   };
   const B = deck('bottom', foot), T = deck('top', H-t);
   /* a deck wider than the file ever drew one is propped off the floor */
   const clear = W - 2*t, props = foot >= 1 ? Math.ceil(clear/PROP - 1e-6) - 1 : 0;
   for(let i=1;i<=props;i++){
     const c = x0 + t + clear*i/(props+1);
-    house(B, add(parted('Leg', 'leg', 0, 2, [c-t/2,f,0], [c+t/2,b,foot+d])));
+    join(B, add(parted('Leg', 'leg', 0, 2, [c-t/2,f,0], [c+t/2,b,foot])));
   }
   const place = (n, ax0, ax1, az0, az1, bd) => {
     n.cw = ax1-ax0; n.ch = az1-az0;
@@ -443,10 +470,10 @@ function build(){
       at += sz[i];
       const x = { node:n.id, i };
       const p = isX
-        ? parted('Divider','div', 0, 2, [at,f,az0-d], [at+t,b,az1+d], x)
-        : parted('Shelf','div',   2, 0, [ax0-d,f,at], [ax1+d,b,at+t], x);
+        ? parted('Divider','div', 0, 2, [at,f,az0], [at+t,b,az1], x)
+        : parted('Shelf','div',   2, 0, [ax0,f,at], [ax1,b,at+t], x);
       add(p); pan.push(p);
-      if(isX){ house(bd.B, p); house(bd.T, p); } else { house(bd.L, p); house(bd.R, p); }
+      if(isX){ join(bd.B, p); join(bd.T, p); } else { join(bd.L, p); join(bd.R, p); }
       at += t;
     }
     at = lo;
@@ -462,8 +489,8 @@ function build(){
     spans = Math.max(spans, cx1-cx0);
     if(!n.dr){
       if(S.back){
-        const p = add(parted('Back','back', 1, 0, [cx0-d,b-t,cz0-d], [cx1+d,b,cz1+d], { leaf:n.id }));
-        for(const k of ['L','R','B','T']) house(bd[k], p);
+        const p = add(parted('Back','back', 1, 0, [cx0,b-t,cz0], [cx1,b,cz1], { leaf:n.id }));
+        for(const k of ['L','R','B','T']) join(bd[k], p);
       }
       return;
     }
@@ -471,19 +498,18 @@ function build(){
     const a0 = cx0+r, a1 = cx1-r, z0 = cz0+r, z1 = cz1-r - (S.lip ? LIP : 0);
     const F  = add(parted('Drawer front','front', 1, 0, [a0,f,z0],   [a1,f+t,z1], X));
     const K  = add(parted('Drawer back', 'dback', 1, 0, [a0,b-t,z0], [a1,b,z1], X));
-    const s0 = add(parted('Drawer side', 'dside', 0, 1, [a0,f+t-d,z0],   [a0+t,b-t+d,z1], X));
-    const s1 = add(parted('Drawer side', 'dside', 0, 1, [a1-t,f+t-d,z0], [a1,b-t+d,z1], X));
-    const bt = add(parted('Drawer bottom','dbot', 2, 0,
-      [a0+t-d, f+t-d, z0+BOTUP], [a1-t+d, b-t+d, z0+BOTUP+t], X));
-    for(const p of [s0,s1]){ house(F,p); house(K,p); }
-    for(const p of [F,K,s0,s1]) house(p, bt);
+    const s0 = add(parted('Drawer side', 'dside', 0, 1, [a0,f+t,z0],   [a0+t,b-t,z1], X));
+    const s1 = add(parted('Drawer side', 'dside', 0, 1, [a1-t,f+t,z0], [a1,b-t,z1], X));
+    const bt = add(parted('Drawer bottom','dbot', 2, 0, [a0+t, f+t, z0+BOTUP], [a1-t, b-t, z0+BOTUP+t], X));
+    for(const p of [s0,s1]){ join(F,p); join(K,p); }
+    for(const p of [F,K,s0,s1]) join(p, bt);
   };
   place(S.tree, x0+t, x1-t, foot+t, H-t, { L, R, B, T });
   offsets();
 }
 /* where each piece is drawn, as against where it goes: drawers come
    forward, and Apart spreads the lot off its own centre so that every
-   tongue comes clear of its dado */
+   dowel comes clear of its hole */
 const pullOf = n => (n.o || 0)*(S.D - S.t*2)*0.82;
 function offsets(){
   const e = S.apart, by = new Map(cells.map(c => [c.n.id, c]));
@@ -635,7 +661,7 @@ function applyPreset(p){
 
 /* ══════════════════════════════════════════════════════════════════
    3 · THE CUT
-   Each piece laid flat, dado side up, grain along the sheet; then the
+   Each piece laid flat, drilled side up, grain along the sheet; then the
    pieces packed; then the lot written out as a DXF.
    ══════════════════════════════════════════════════════════════════ */
 function flat(p){
@@ -643,23 +669,22 @@ function flat(p){
   const U = p.hi[g]-p.lo[g], V = p.hi[o]-p.lo[o];
   /* seen from the face that (grain, other) are right-handed about */
   const right = (g+1)%3 === o ? 1 : -1;
-  let cuts = p.cuts.map(c => {
-    const top = Math.abs(c.hi[n] - p.hi[n]) < 1e-6;
-    let u0 = c.lo[g]-p.lo[g], u1 = c.hi[g]-p.lo[g], v0 = c.lo[o]-p.lo[o], v1 = c.hi[o]-p.lo[o];
-    /* the slack goes on the dado, across the tongue, never along it */
-    const s = S.fit/2;
-    if(c.wide === g){ u0 = Math.max(0,u0-s); u1 = Math.min(U,u1+s); }
-    else if(c.wide === o){ v0 = Math.max(0,v0-s); v1 = Math.min(V,v1+s); }
-    return { u0, u1, v0, v1, dep:c.hi[n]-c.lo[n], side:(top ? 1 : -1) === right ? 'A' : 'B' };
-  });
-  if(cuts.length && cuts.every(c => c.side === 'B'))
-    cuts = cuts.map(c => ({ ...c, u0:U-c.u1, u1:U-c.u0, side:'A' }));
-  cuts.sort((a,b) => a.side < b.side ? -1 : a.side > b.side ? 1 : a.u0-b.u0 || a.v0-b.v0);
-  return { p, name:p.name, U, V, cuts, two:cuts.some(c => c.side === 'B') };
+  const at = h => ({ u:h.p[g]-p.lo[g], v:h.p[o]-p.lo[o] });
+  let holes = p.holes.map(h => ({ ...at(h), side:h.s === right ? 'A' : 'B' }));
+  let ends  = p.ends.map(h => ({ ...at(h), du:h.a === g ? h.s : 0, dv:h.a === o ? h.s : 0 }));
+  if(holes.length && holes.every(h => h.side === 'B')){
+    holes = holes.map(h => ({ u:U-h.u, v:h.v, side:'A' }));
+    ends  = ends.map(h => ({ u:U-h.u, v:h.v, du:-h.du, dv:h.dv }));
+  }
+  const by = (a,b) => (a.side||'') < (b.side||'') ? -1 : (a.side||'') > (b.side||'') ? 1
+    : Math.abs(a.u-b.u) > 1e-6 ? a.u-b.u : a.v-b.v;
+  holes.sort(by); ends.sort(by);
+  return { p, name:p.name, U, V, holes, ends, two:holes.some(h => h.side === 'B') };
 }
-/* a quarter turn, which is not a flip: the dado side stays up */
+/* a quarter turn, which is not a flip: the drilled side stays up */
 const turn = q => ({ ...q, U:q.V, V:q.U, turned:true,
-  cuts:q.cuts.map(c => ({ ...c, u0:q.V-c.v1, u1:q.V-c.v0, v0:c.u0, v1:c.u1 })) });
+  holes:q.holes.map(h => ({ ...h, u:q.V-h.v, v:h.u })),
+  ends:q.ends.map(h => ({ u:q.V-h.v, v:h.u, du:-h.dv, dv:h.du })) });
 function cutlist(){
   const groups = new Map(), out = [], big = [];
   const Lx = longest(), Wx = stock().W - EDGE*2, ok = q => q.U <= Lx+1e-6 && q.V <= Wx+1e-6;
@@ -667,13 +692,15 @@ function cutlist(){
   for(const p of parts){
     let q = flat(p);
     if(!ok(q)){ const w = turn(q); if(ok(w)) q = w; else q.big = true; }
-    const key = [q.name, r(q.U), r(q.V), ...q.cuts.map(c => c.side+r(c.u0)+r(c.u1)+r(c.v0)+r(c.v1))].join('|');
+    const key = [q.name, r(q.U), r(q.V), ...q.holes.map(h => h.side+r(h.u)+r(h.v)),
+      ...q.ends.map(h => 'E'+r(h.u)+r(h.v))].join('|');
     let g = groups.get(key);
     if(!g){ g = { no:groups.size+1, name:q.name, U:q.U, V:q.V, qty:0, big:!!q.big, two:q.two }; groups.set(key, g); }
     g.qty++; q.no = g.no;
     (q.big ? big : out).push(q);
   }
-  return { groups:[...groups.values()], flats:out, big };
+  return { groups:[...groups.values()], flats:out, big,
+    dowels:parts.reduce((a,p) => a + p.ends.length, 0) };
 }
 /* maximal rectangles, best short side: the free space is kept as every
    largest rectangle still open, and a piece goes where it wastes least */
@@ -714,16 +741,10 @@ function cutJob(){
   if(!job){ job = cutlist(); job.sheets = nest(job.flats); }
   return job;
 }
-/* a dado that leaves the piece runs on past the edge, so the corner the
-   cutter cannot reach is off the work */
-const runout = (c, q) => ({ ...c,
-  u0:c.u0 < 1e-6 ? -OVER : c.u0, u1:c.u1 > q.U-1e-6 ? q.U+OVER : c.u1,
-  v0:c.v0 < 1e-6 ? -OVER : c.v0, v1:c.v1 > q.V-1e-6 ? q.V+OVER : c.v1 });
-
 function dxf(){
-  const J = cutJob(), sh = stock(), depth = dado().toFixed(3).replace('.', '_');
-  const LA = 'DADO_A_' + depth, LB = 'DADO_B_' + depth;
-  const LAY = [['SHEET',8],['CUT',1],[LA,5],[LB,3],['LABEL',7]];
+  const J = cutJob(), sh = stock(), deep = v => '_' + dowMM() + 'MM_D' + v.toFixed(3).replace('.', '_');
+  const LA = 'DRILL_A' + deep(faceDeep()), LB = 'DRILL_B' + deep(faceDeep()), LE = 'EDGE_BORE' + deep(edgeDeep());
+  const LAY = [['SHEET',8],['CUT',1],[LA,5],[LB,3],[LE,6],['LABEL',7]];
   const o = [];
   const w = (...a) => { for(let i=0;i<a.length;i+=2) o.push(String(a[i]), String(a[i+1])); };
   const n = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
@@ -732,6 +753,8 @@ function dxf(){
     for(const [x,y] of [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]) w(0,'VERTEX', 8,lay, 10,n(x), 20,n(y), 30,'0.0');
     w(0,'SEQEND', 8,lay);
   };
+  const hole = (lay, x, y) => w(0,'CIRCLE', 8,lay, 10,n(x), 20,n(y), 30,'0.0', 40,n(dowD()/2));
+  const line = (lay, x0, y0, x1, y1) => w(0,'LINE', 8,lay, 10,n(x0), 20,n(y0), 30,'0.0', 11,n(x1), 21,n(y1), 31,'0.0');
   const text = (x, y, h, t) => w(0,'TEXT', 8,'LABEL', 10,n(x), 20,n(y), 30,'0.0', 40,n(h), 1,t);
   w(0,'SECTION', 2,'HEADER', 9,'$ACADVER', 1,'AC1009', 9,'$INSUNITS', 70,1, 9,'$MEASUREMENT', 70,0, 0,'ENDSEC');
   w(0,'SECTION', 2,'TABLES', 0,'TABLE', 2,'LTYPE', 70,1,
@@ -747,17 +770,18 @@ function dxf(){
     for(const { q, x, y } of s.put){
       rect('CUT', X+x, y, X+x+q.U, y+q.V);
       text(X+x+0.4, y+0.4, Math.min(0.6, q.V*0.3), q.no + ' ' + q.name.toUpperCase());
-      for(const c0 of q.cuts) if(c0.side === 'A'){
-        const c = runout(c0, q); rect(LA, X+x+c.u0, y+c.v0, X+x+c.u1, y+c.v1);
-      }
+      for(const h of q.holes) if(h.side === 'A') hole(LA, X+x+h.u, y+h.v);
+      /* bored into the end of the piece, so not a cut for the router: a
+         line on the centre of each, as long as the hole is deep */
+      const e = edgeDeep();
+      for(const h of q.ends) line(LE, X+x+h.u, y+h.v, X+x+h.u+h.du*e, y+h.v+h.dv*e);
     }
     if(back){
       /* the same sheet turned over about its long edge, cut first */
       rect('SHEET', X, Y2, X+sh.L, Y2+sh.W);
       text(X, Y2-3, 1.5, 'SHEET ' + (i+1) + ' - FACE B - FIRST, THEN FLIP ABOUT THE LONG EDGE');
-      for(const { q, x, y } of s.put) for(const c0 of q.cuts) if(c0.side === 'B'){
-        const c = runout(c0, q); rect(LB, X+x+c.u0, Y2+sh.W-(y+c.v1), X+x+c.u1, Y2+sh.W-(y+c.v0));
-      }
+      for(const { q, x, y } of s.put) for(const h of q.holes)
+        if(h.side === 'B') hole(LB, X+x+h.u, Y2+sh.W-(y+h.v));
     }
   });
   w(0,'ENDSEC', 0,'EOF');
@@ -767,7 +791,7 @@ function dxf(){
 /* ══════════════════════════════════════════════════════════════════
    4 · GL
    Orthographic, and drawn as meshes rather than marched: a built-in is
-   two hundred pieces and every one has its dados really cut in it.
+   two hundred pieces, and pulled apart it is a thousand dowels.
 
    The light is a few dozen depth maps, a cluster of them round the
    key and the rest spread over the sky. They only change when the
@@ -871,7 +895,8 @@ void main(){
   f *= oc;
   f += pow(1.0 - clamp(dot(n, -uFwd), 0.0, 1.0), 3.5)*0.05;
   f = clamp(0.10 + 0.90*f, 0.0, 1.0);
-  vec3 c = finish(uMat, f, fill*oc);
+  vec3 c = finish(vX.y > 1.5 ? vec4(0.0) : uMat, f, fill*oc);     // a dowel is never painted
+  if(vX.y > 0.5 && vX.y < 1.5) c *= 0.30;                        // the mouth of a hole
   /* the plies, on any edge that was cut across them - the mark of a
      sheet, the way the bead is the mark of a print */
   if(vX.x >= 0.0){
@@ -930,69 +955,44 @@ try { initGL(); } catch(e){
   glErr = String(e.message || e); cvs.style.display = 'none';
 }
 
-/* ── a piece, with its dados in it ──────────────────────────────────
-   The plate is ruled into cells by the edges of its cuts, and each cell
-   is solid between a floor and a ceiling. A face is wherever solid
-   meets air; an edge is wherever the four quarters round it do not
-   make a flat, which is the rule that draws the end of a tongue in the
-   edge of an upright and leaves everything else clean. */
-function crease(a, b, c, d){            // a b over c d
-  const k = a+b+c+d;
-  return k === 1 || k === 3 || (k === 2 && a === d);
-}
-function plate(p, tri, lin){
-  const g = p.g, n = p.n, o = 3-g-n, X = p.off;
-  const uniq = a => { a.sort((x,y) => x-y); return a.filter((v,i) => !i || v - a[i-1] > 1e-5); };
-  const us = uniq([p.lo[g], p.hi[g], ...p.cuts.flatMap(c => [c.lo[g], c.hi[g]])]);
-  const vs = uniq([p.lo[o], p.hi[o], ...p.cuts.flatMap(c => [c.lo[o], c.hi[o]])]);
-  const nu = us.length-1, nv = vs.length-1, N0 = p.lo[n], N1 = p.hi[n], T = N1-N0;
-  const lo = [], hi = [];
-  for(let i=0;i<nu;i++) for(let j=0;j<nv;j++){
-    const mu = (us[i]+us[i+1])/2, mv = (vs[j]+vs[j+1])/2; let a = N0, b = N1;
-    for(const c of p.cuts) if(mu > c.lo[g] && mu < c.hi[g] && mv > c.lo[o] && mv < c.hi[o]){
-      if(Math.abs(c.hi[n]-N1) < 1e-6) b = Math.min(b, c.lo[n]); else a = Math.max(a, c.hi[n]);
-    }
-    lo.push(a); hi.push(b);
+/* ── a piece ────────────────────────────────────────────────────────
+   A box and its twelve edges. The holes and the dowels are only drawn
+   when the pieces are apart, because together there is nothing of them
+   to see. */
+function plate(p, tri, lin, open){
+  const lo = p.lo.map((v,k) => v+p.off[k]), hi = p.hi.map((v,k) => v+p.off[k]), n = p.n;
+  const vert = (q, m, ply, kind) => tri.push(q[0],q[1],q[2], m[0],m[1],m[2], ply, kind);
+  for(let a=0;a<3;a++) for(const s of [0,1]){
+    const b = (a+1)%3, c = (a+2)%3, m = [0,0,0]; m[a] = s ? 1 : -1;
+    const at = (i,j) => { const q = [0,0,0]; q[a] = s ? hi[a] : lo[a]; q[b] = i ? hi[b] : lo[b]; q[c] = j ? hi[c] : lo[c]; return q; };
+    const ply = (i,j) => a === n ? -1 : b === n ? i : j;
+    for(const [i,j] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) vert(at(i,j), m, ply(i,j), 0);
   }
-  const at = (i,j) => i < 0 || j < 0 || i >= nu || j >= nv ? -1 : i*nv+j;
-  const solid = (k, z) => k >= 0 && z > lo[k] && z < hi[k] ? 1 : 0;
-  const pt = (u,v,z) => { const q = [0,0,0]; q[g] = u+X[g]; q[o] = v+X[o]; q[n] = z+X[n]; return q; };
-  const vert = (q, ax, s, ply) => { tri.push(q[0],q[1],q[2], ax===0?s:0, ax===1?s:0, ax===2?s:0, ply, 0); };
-  const quad = (a,b,c,d, ax, s, pa,pb,pc,pd) => {
-    vert(a,ax,s,pa); vert(b,ax,s,pb); vert(c,ax,s,pc); vert(a,ax,s,pa); vert(c,ax,s,pc); vert(d,ax,s,pd); };
-  const line = (a,b) => { for(const q of [a,b]) lin.push(q[0],q[1],q[2], 0,0,1, -1,0); };
-  const ply = z => (z-N0)/T;
-  const wall = (k, m, f, ax, s) => {     // cell k against neighbour m
-    const segs = m < 0 ? [[lo[k],hi[k]]] : [[lo[k],Math.min(hi[k],lo[m])],[Math.max(lo[k],hi[m]),hi[k]]];
-    for(const [a,b] of segs) if(b-a > 1e-6)
-      quad(f(0,a), f(1,a), f(1,b), f(0,b), ax, s, ply(a),ply(a),ply(b),ply(b));
-  };
-  for(let i=0;i<nu;i++) for(let j=0;j<nv;j++){
-    const k = at(i,j), u = [us[i],us[i+1]], v = [vs[j],vs[j+1]];
-    if(hi[k]-lo[k] < 1e-6) continue;
-    for(const [z,s] of [[hi[k],1],[lo[k],-1]])
-      quad(pt(u[0],v[0],z), pt(u[1],v[0],z), pt(u[1],v[1],z), pt(u[0],v[1],z), n, s, -1,-1,-1,-1);
-    wall(k, at(i-1,j), (e,z) => pt(u[0],v[e],z), g, -1);
-    wall(k, at(i+1,j), (e,z) => pt(u[1],v[e],z), g, 1);
-    wall(k, at(i,j-1), (e,z) => pt(u[e],v[0],z), o, -1);
-    wall(k, at(i,j+1), (e,z) => pt(u[e],v[1],z), o, 1);
+  const line = (u,v) => { for(const q of [u,v]) lin.push(q[0],q[1],q[2], 0,0,1, -1,0); };
+  for(let a=0;a<3;a++) for(const i of [0,1]) for(const j of [0,1]){
+    const b = (a+1)%3, c = (a+2)%3, u = [0,0,0]; u[b] = i ? hi[b] : lo[b]; u[c] = j ? hi[c] : lo[c];
+    const v = u.slice(); u[a] = lo[a]; v[a] = hi[a]; line(u, v);
   }
-  const lv = uniq([N0, N1, ...lo, ...hi]);
-  const e = 1e-4;
-  for(const z of lv){
-    for(let i=0;i<nu;i++) for(let j=0;j<=nv;j++){
-      const a = at(i,j-1), b = at(i,j);
-      if(crease(solid(a,z+e), solid(b,z+e), solid(a,z-e), solid(b,z-e))) line(pt(us[i],vs[j],z), pt(us[i+1],vs[j],z));
-    }
-    for(let i=0;i<=nu;i++) for(let j=0;j<nv;j++){
-      const a = at(i-1,j), b = at(i,j);
-      if(crease(solid(a,z+e), solid(b,z+e), solid(a,z-e), solid(b,z-e))) line(pt(us[i],vs[j],z), pt(us[i],vs[j+1],z));
-    }
+  if(!open) return;
+  const N = 12, R = dowD()/2;
+  const ring = (h, along, rad) => Array.from({length:N}, (_, i) => {
+    const q = h.p.map((v,k) => v+p.off[k]), w = i/N*2*Math.PI;
+    q[h.a] += along; q[(h.a+1)%3] += Math.cos(w)*rad; q[(h.a+2)%3] += Math.sin(w)*rad; return q; });
+  for(const h of p.holes){
+    const c = ring(h, h.s*0.012, R), m = [0,0,0]; m[h.a] = h.s;
+    for(let i=1;i<N-1;i++) for(const q of [c[0],c[i],c[i+1]]) vert(q, m, -1, 1);
   }
-  for(let i=0;i<=nu;i++) for(let j=0;j<=nv;j++) for(let l=0;l<lv.length-1;l++){
-    const z = (lv[l]+lv[l+1])/2;
-    if(crease(solid(at(i-1,j-1),z), solid(at(i,j-1),z), solid(at(i-1,j),z), solid(at(i,j),z)))
-      line(pt(us[i],vs[j],lv[l]), pt(us[i],vs[j],lv[l+1]));
+  /* the dowel stays in the end it was glued into and stands proud by
+     what goes in the face */
+  for(const h of p.ends){
+    const a = ring(h, 0, R), b = ring(h, -h.s*dowIn(), R), m = [0,0,0]; m[h.a] = -h.s;
+    for(let i=0;i<N;i++){
+      const j = (i+1)%N, w = (i+0.5)/N*2*Math.PI, d = [0,0,0];
+      d[(h.a+1)%3] = Math.cos(w); d[(h.a+2)%3] = Math.sin(w);
+      for(const q of [a[i],a[j],b[j],a[i],b[j],b[i]]) vert(q, d, -1, 2);
+      if(i && i < N-1) for(const q of [b[0],b[i],b[i+1]]) vert(q, m, -1, 2);
+      line(b[i], b[j]);
+    }
   }
 }
 /* everything the drawing stands in, drawers out and pieces apart */
@@ -1009,7 +1009,7 @@ function repose(){ offsets(); stale = true; dirty = true; }
 function upload(){
   stale = false;
   const tri = [], lin = [];
-  for(const p of parts) plate(p, tri, lin);
+  for(const p of parts) plate(p, tri, lin, S.apart > 0.01);
   fillMesh(G.solid, tri); fillMesh(G.lines, lin);
   const { lo, hi } = bounds();
   const c = lo.map((v,k) => (v+hi[k])/2), R = Math.hypot(...lo.map((v,k) => hi[k]-v))/2*1.02 + 0.5;
@@ -1185,7 +1185,7 @@ function goIso(){ S.face = null; S.plan = false; turnTo(45*RAD, 35.264*RAD); }
    7 · HISTORY
    ══════════════════════════════════════════════════════════════════ */
 let hist = [], hi = -1;
-const KEEP = ['W','D','H','foot','t','fit','sheet','back','lip','col'];
+const KEEP = ['W','D','H','foot','t','sheet','back','lip','col'];
 const pack = n => n.kids ? { id:n.id, dir:n.dir, w:n.w, kids:n.kids.map(pack) } : { id:n.id, dr:n.dr };
 const stateNow = () => JSON.stringify([KEEP.map(k => S[k]), pack(S.tree)]);
 function snap(){
@@ -1529,7 +1529,7 @@ function sheetSVG(){
     ['WIDTH',  inch(S.W) + ' in', mm(S.W) + ' mm'], ['DEPTH', inch(S.D) + ' in', mm(S.D) + ' mm'],
     ['HEIGHT', inch(S.H) + ' in', mm(S.H) + ' mm'], ['LEGS',  inch(S.foot) + ' in', mm(S.foot) + ' mm'],
     ['CHAMBERS', cells.length, dr + (dr === 1 ? ' drawer' : ' drawers')],
-    ['STOCK', trim(S.t) + ' in', 'dado ' + trim(dado()) + ' in deep'],
+    ['STOCK', trim(S.t) + ' in', J.dowels + ' dowels, ' + dowMM() + ' × 30 mm'],
     ['SHEETS', J.sheets.length, sh.name + ' ft']]){
     s += text(sx, sy, k, 19, pal.faint, ' letter-spacing="3"') + text(sx, sy+38, v, 34, pal.text) + text(sx+190, sy+38, m, 22, pal.dim);
     s += '<line x1="' + sx + '" y1="' + (sy+62) + '" x2="' + (sx+420) + '" y2="' + (sy+62) + '" stroke="' + pal.faint + '" stroke-width="1" opacity="0.45"/>';
@@ -1577,16 +1577,19 @@ function sheetSVG(){
     s += rect(X, Y, sh.L*nk, sh.W*nk, 'fill="' + pal.pool + '" stroke="' + pal.faint + '" stroke-width="1"');
     for(const { q, x, y } of st.put){
       s += rect(X+x*nk, Y+(sh.W-y-q.V)*nk, q.U*nk, q.V*nk, 'fill="' + pal.part + '" stroke="' + pal.line + '" stroke-width="1.2"');
-      for(const c of q.cuts) s += rect(X+(x+c.u0)*nk, Y+(sh.W-y-c.v1)*nk, (c.u1-c.u0)*nk, (c.v1-c.v0)*nk,
-        c.side === 'A' ? 'fill="' + pal.end + '"' : 'fill="none" stroke="' + pal.line + '" stroke-width="0.8" stroke-dasharray="5 4"');
+      const e = edgeDeep(), R = Math.max(dowD()/2*nk, 1.6);
+      for(const h of q.holes) s += '<circle cx="' + (X+(x+h.u)*nk).toFixed(2) + '" cy="' + (Y+(sh.W-y-h.v)*nk).toFixed(2) + '" r="' + R.toFixed(2) +
+        '" fill="' + (h.side === 'A' ? bare : 'none') + '" stroke="' + bare + '" stroke-width="0.9"/>';
+      for(const h of q.ends) s += '<path d="M' + (X+(x+h.u)*nk).toFixed(2) + ' ' + (Y+(sh.W-y-h.v)*nk).toFixed(2) + 'l' + (h.du*e*nk).toFixed(2) + ' ' +
+        (-h.dv*e*nk).toFixed(2) + '" stroke="' + bare + '" stroke-width="1.4" fill="none"/>';
       const fs = Math.min(24, q.V*nk*0.5);
       s += text(X+(x+q.U/2)*nk, Y+(sh.W-y-q.V/2)*nk+fs*0.35, q.no, fs.toFixed(1), bare, ' text-anchor="middle" stroke="' +
         (S.col ? pal.pool : pal.part) + '" stroke-width="4" paint-order="stroke"');
     }
     s += text(X, Y+sh.W*nk+30, 'SHEET ' + (i+1), 17, pal.faint, ' letter-spacing="4"');
   });
-  s += text(M, H-36, J.big.length ? 'Marked ! is larger than the sheet and is not laid out. Dashed dados are on the underside.'
-    : 'Dashed dados are on the underside.', 20, pal.dim);
+  s += text(M, H-36, J.big.length ? 'Marked ! is larger than the sheet and is not laid out. Solid: drilled from this face. Hollow: from the underside. Ticks: bored into the end.'
+    : 'Solid: drilled from this face. Hollow: from the underside. Ticks: bored into the end.', 20, pal.dim);
   s += text(W-M, H-36, 'noahtaylor.co', 22, pal.faint, ' text-anchor="end"');
   return s + '</svg>';
 }
@@ -1731,17 +1734,17 @@ function buildPanel(){
   const setSheet = k => () => { S.sheet = k; settle(); done(SHEETS[k].name + ' sheets'); };
   seg(st, 'sheet', 'Sheet', Object.keys(SHEETS).map(k => [SHEETS[k].name, k, setSheet(k)]));
   figure(st, 't', 'Thickness, measured', 'in', () => S.t, setThick);
-  figure(st, 'fit', 'Dado slack', 'in', () => S.fit, v => { S.fit = clamp(v, 0, 0.06); });
   const list = el('div','cuts'); list.id = 'cuts'; st.appendChild(list);
   const hs = el('p','hint',''); hs.id = 'h-cut'; st.appendChild(hs);
 
   const s3 = sect('Out'), g2 = el('div','grid2');
-  button(g2, 'Cut file', saveDXF, 'DXF, in inches: every sheet laid out, dados and cuts on their own layers');
+  button(g2, 'Cut file', saveDXF, 'DXF, in inches: every sheet laid out, holes and cuts on their own layers');
   button(g2, 'Sheet', saveSVG, 'SVG: the drawing, the pieces and the layout');
   button(g2, 'PNG', savePNG);
   s3.appendChild(g2);
-  s3.appendChild(el('p','hint','The cut file is DXF in inches. Dado width is the thickness plus the slack, so measure the sheet first. ' +
-    'Pieces with dados on both sides get a second drawing for face B: cut that first, flip the sheet on its long edge, then cut face A and the outlines.'));
+  s3.appendChild(el('p','hint','The cut file is DXF in inches. A router cuts the outlines and drills the faces. The holes in the ends are ' +
+    'marked on an EDGE_BORE layer, one line each: those want a horizontal borer or a dowelling jig, centred on the thickness. ' +
+    'Pieces drilled on both faces get a second drawing for face B: drill that first, flip the sheet on its long edge, then do face A and the outlines.'));
   syncPanel();
 }
 let listed = null;
@@ -1752,7 +1755,7 @@ function syncPanel(){
     const sl = $('s-'+k);
     if(sl){ const [lo,hi] = range(k); sl.min = lo; sl.max = hi; if(document.activeElement !== sl) sl.value = S[k]; }
   }
-  put('t', trim(S.t)); put('fit', trim(S.fit));
+  put('t', trim(S.t));
   const g = gridNow(); put('gx', g ? g[0] : ''); put('gz', g ? g[1] : '');
   const h = sel();
   if(h){ put('cw', trim(h.n.cw)); put('ch', trim(h.n.ch)); }
@@ -1787,7 +1790,7 @@ function syncPanel(){
       '</span><i>×' + q.qty + '</i><b>' + trim(q.U) + ' × ' + trim(q.V) + '</b></div>').join('');
     const area = J.flats.reduce((a,q) => a + q.U*q.V, 0), tot = J.sheets.length*stock().L*stock().W;
     const wideFit = (stock().W - 2*EDGE - GAP)/2;
-    $('h-cut').innerHTML = J.sheets.length + (J.sheets.length === 1 ? ' sheet, ' : ' sheets, ') + (tot ? Math.round(area/tot*100) : 0) + '% used.' +
+    $('h-cut').innerHTML = J.sheets.length + (J.sheets.length === 1 ? ' sheet, ' : ' sheets, ') + (tot ? Math.round(area/tot*100) : 0) + '% used. ' + J.dowels + ' dowels, ' + dowMM() + ' × 30 mm.' +
       (stock().W === 48 && S.D > wideFit + 1e-6 ? ' At ' + inch(wideFit) + ' in deep or less, two panels fit across a sheet.' : '') +
       (J.big.length ? ' <b>' + J.big.length + (J.big.length > 1 ? ' pieces are' : ' piece is') + ' larger than the sheet and will not be in the cut file.</b> Split the chamber, or use the bigger sheet.' : '');
     $('st-sheets').textContent = J.sheets.length + ' × ' + stock().name;
