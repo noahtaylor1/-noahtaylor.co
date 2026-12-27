@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sole Editor</title>
+<style>
+  /* ------------------------------------------------------------------
+     Clinical, monochrome, mono-type.  Everything is a hairline or a
+     flat black fill; the only saturated things on screen are the four
+     section curves, which have to be told apart.  Labels are set in
+     small caps letterspacing because at 10px that is the only way
+     they stay legible against this much white.
+     ------------------------------------------------------------------ */
+  :root {
+    --ink:    #0a0a0a;
+    --ink-2:  #5e5e5e;
+    --ink-3:  #969696;
+    --line:   #dcdcdc;
+    --line-2: #ededed;
+    --paper:  #ffffff;
+    --wash:   #f6f6f6;
+    --stage:  #8d8d8d;
+    --warn:   #b4341f;
+    --mono:   ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden;
+    font:11px/1.5 var(--mono); background:var(--paper); color:var(--ink);
+    -webkit-font-smoothing:antialiased; }
+  #layout { display:flex; height:100%; }
+
+  /* ------------------------------------------------------------ rail */
+  #side { width:304px; min-width:304px; display:flex; flex-direction:column;
+    background:var(--paper); border-right:1px solid var(--line); }
+  #side h1 { margin:0; padding:20px 18px 4px; font-size:12px; font-weight:600;
+    letter-spacing:.14em; text-transform:uppercase; }
+  #side h1 small { display:block; margin-top:5px; font-size:10px; font-weight:400;
+    letter-spacing:.06em; color:var(--ink-3); text-transform:none; }
+
+  #actions { padding:16px 18px 8px; display:flex; gap:6px; }
+  #actions button { flex:1; padding:9px 0; border:1px solid var(--ink); border-radius:0;
+    background:var(--ink); color:var(--paper); font:600 10px/1 var(--mono);
+    letter-spacing:.12em; text-transform:uppercase; cursor:pointer; }
+  #actions button.alt { background:var(--paper); color:var(--ink); }
+  #actions button:hover:not(:disabled) { background:var(--ink-2); border-color:var(--ink-2); color:var(--paper); }
+  #actions button:disabled { background:var(--paper); border-color:var(--line);
+    color:var(--ink-3); cursor:default; }
+
+  #filerow { padding:0 18px 14px; }
+  #filerow label { display:block; padding:12px 10px; border:1px dashed var(--line);
+    color:var(--ink-3); font-size:10px; letter-spacing:.06em; text-align:center; cursor:pointer; }
+  #filerow label:hover { border-color:var(--ink); color:var(--ink); }
+  #filerow input { display:none; }
+
+  #panels { flex:1; overflow-y:auto; }
+  #panels::-webkit-scrollbar { width:8px; }
+  #panels::-webkit-scrollbar-thumb { background:var(--line); }
+  details { border-top:1px solid var(--line); background:var(--paper); }
+  details:last-child { border-bottom:1px solid var(--line); }
+  summary { padding:11px 18px; cursor:pointer; user-select:none; list-style:none;
+    display:flex; justify-content:space-between; align-items:center;
+    font:600 10px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; }
+  summary::-webkit-details-marker { display:none; }
+  summary::after { content:"+"; color:var(--ink-3); font-weight:400; }
+  details[open] summary::after { content:"\2212"; }
+  details[open] summary { border-bottom:1px solid var(--line-2); }
+
+  .row { display:flex; align-items:center; gap:10px; padding:5px 18px; }
+  .row:first-of-type { padding-top:10px; }
+  .row span.lbl { flex:1; min-width:0; color:var(--ink-2); font-size:10px;
+    letter-spacing:.03em; text-transform:uppercase; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; }
+  .row input[type=number], .row select, .row input[type=text] {
+    width:136px; background:var(--paper); color:var(--ink); border:1px solid var(--line);
+    border-radius:0; padding:4px 6px; font:11px/1.2 var(--mono); }
+  .row select:focus, .row input:focus { outline:1px solid var(--ink); outline-offset:-1px; }
+  .row .val { width:40px; flex:none; text-align:right; color:var(--ink); font-size:10px;
+    font-variant-numeric:tabular-nums; }
+
+  /* square-thumb hairline sliders */
+  input[type=range] { -webkit-appearance:none; appearance:none; width:96px;
+    height:14px; background:transparent; cursor:pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height:1px; background:var(--line); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; appearance:none;
+    width:9px; height:9px; margin-top:-4px; background:var(--ink); border:0; border-radius:0; }
+  input[type=range]:disabled::-webkit-slider-thumb { background:var(--ink-3); }
+  input[type=checkbox] { -webkit-appearance:none; appearance:none; width:12px; height:12px;
+    border:1px solid var(--line); background:var(--paper); cursor:pointer; position:relative; }
+  input[type=checkbox]:checked { background:var(--ink); border-color:var(--ink); }
+
+  .note { padding:4px 18px 10px; color:var(--ink-3); font-size:10px; line-height:1.6;
+    letter-spacing:.01em; }
+  .btnrow { display:flex; gap:6px; padding:6px 18px 12px; }
+  .btnrow button { flex:1; padding:7px 2px; border:1px solid var(--line); border-radius:0;
+    background:var(--paper); color:var(--ink-2); font:10px/1 var(--mono);
+    letter-spacing:.08em; text-transform:uppercase; cursor:pointer; }
+  .btnrow button:hover { border-color:var(--ink); color:var(--ink); }
+  .btnrow button:disabled { opacity:.35; cursor:default; }
+
+  /* --------------------------------------------------------- viewport */
+  #main { flex:1; position:relative; min-width:0; background:var(--stage); }
+  #view { position:absolute; inset:0; }
+  #status { position:absolute; left:0; right:0; bottom:0; padding:9px 16px; z-index:6;
+    background:var(--paper); color:var(--ink-2); font-size:10px; letter-spacing:.05em;
+    border-top:1px solid var(--line); }
+  .note.warn { color:var(--warn); }
+  #status.err { color:var(--warn); }
+  #status.ok { color:var(--ink); }
+
+  #views, #parts { position:absolute; top:16px; z-index:5; display:flex;
+    background:var(--paper); border:1px solid var(--line); }
+  #views { left:16px; }
+  #parts { right:16px; }
+  #views button, #parts button { background:transparent; color:var(--ink-3); border:0;
+    border-right:1px solid var(--line-2); padding:8px 11px;
+    font:10px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase; cursor:pointer; }
+  #views button:last-child, #parts button:last-child { border-right:0; }
+  #views button:hover, #parts button:hover { color:var(--ink); }
+  #views button.on, #parts button.on { background:var(--ink); color:var(--paper); }
+
+  #drop { position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(255,255,255,.55); border:1px solid var(--ink); font-size:11px;
+    letter-spacing:.16em; text-transform:uppercase; color:var(--ink);
+    pointer-events:none; z-index:8; }
+  #drop.on { display:flex; }
+  #spin { position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(141,141,141,.7); z-index:7; color:var(--paper); font-size:10px;
+    letter-spacing:.2em; text-transform:uppercase; }
+  #spin.on { display:flex; }
+  #hud { position:absolute; left:16px; bottom:46px; z-index:5; color:rgba(255,255,255,.72);
+    font-size:10px; line-height:1.7; letter-spacing:.06em;
+    font-variant-numeric:tabular-nums; pointer-events:none; text-transform:uppercase; }
+</style>
+</head>
+<body>
+<div id="layout">
+
+  <div id="side">
+    <h1>Sole Editor<small>build the sole, texture both halves</small></h1>
+
+    <div id="actions">
+      <button id="btnsplit" disabled>Split</button>
+      <button id="btnapply" class="alt" disabled>Apply texture</button>
+    </div>
+    <div id="filerow">
+      <label for="filein">Open .3dm / .stl / .obj &mdash; or drop one in</label>
+      <input id="filein" type="file" accept=".3dm,.stl,.obj">
+    </div>
+
+    <div id="panels">
+
+      <details open id="pModel">
+        <summary>Model</summary>
+        <div class="row"><span class="lbl">SubD level</span>
+          <input type="range" id="subdlev" min="0" max="5" step="1" value="4"><span class="val" id="subdlevV">4</span></div>
+        <div class="note" id="subdnote">Rhino SubD is stored as a cage of a few dozen faces. The level is how many times
+          it is subdivided on open. This sets the surface everything else is built on: the upper
+          half is never refined after the split, so its silhouette is exactly what you pick here.
+          </div>
+        <div class="row"><span class="lbl">Up axis</span>
+          <select id="upaxis"><option value="auto">auto</option><option value="z">Z up</option><option value="y">Y up</option></select></div>
+        <div class="row"><span class="lbl">Length axis</span>
+          <select id="lenaxis"><option value="auto">auto</option><option value="x">X</option><option value="y">Y</option></select></div>
+        <div class="btnrow">
+          <button id="flipx">Flip toe/heel</button>
+          <button id="flipy">Mirror sides</button>
+          <button id="flipz">Flip up</button>
+        </div>
+        <div class="note" id="minfo">No model loaded.</div>
+      </details>
+
+      <details open id="pSole">
+        <summary>Sole</summary>
+        <div class="note">The sole is built on the bottom of the shoe. One number says how far it
+          climbs &mdash; measured along the surface, so it holds the same height round the toe and
+          the heel as it does at the waist.</div>
+        <div class="row"><span class="lbl">Wrap up mm</span>
+          <input type="range" id="wrap" min="1" max="90" step="0.5" value="26"><span class="val" id="wrapV">26.0</span></div>
+        <div class="row"><span class="lbl">Line points</span>
+          <input type="range" id="linepts" min="12" max="200" step="2" value="56"><span class="val" id="lineptsV">56</span></div>
+        <div class="row"><span class="lbl">Show bite line</span><input type="checkbox" id="showsrf" checked></div>
+        <div class="note">The line walked off the mesh is a zigzag, so it is never cut with. A
+          closed degree-3 B-spline is fitted through it on this many control points &mdash; fewer
+          points, fairer line &mdash; and the shoe meets that.</div>
+        <div class="note" id="wrapinfo"></div>
+      </details>
+
+      <details open id="pSplit">
+        <summary>Split</summary>
+        <div class="row"><span class="lbl">Edge at cut mm</span>
+          <input type="range" id="cutlen" min="0.4" max="6" step="0.1" value="2.5"><span class="val" id="cutlenV">2.5</span></div>
+        <div class="row"><span class="lbl">Cap detail</span>
+          <input type="range" id="capdet" min="1" max="20" step="0.5" value="6"><span class="val" id="capdetV">6</span></div>
+        <div class="row"><span class="lbl">Measure at mm</span>
+          <input type="range" id="prelen" min="1" max="12" step="0.5" value="4"><span class="val" id="prelenV">4</span></div>
+        <div class="note">The model is cut as it came off the SubD. Only the ribbon of faces the
+          curve runs through is refined, down to the first number, so the halves stay light
+          everywhere else. The last one is only how finely the wrap is measured.</div>
+        <div class="note" id="splitinfo"></div>
+      </details>
+
+      <details open id="pTread">
+        <summary>Sole tread</summary>
+        <div class="row"><span class="lbl">Pattern</span><select id="tpat"></select></div>
+        <div class="row"><span class="lbl">Size mm</span>
+          <input type="range" id="tscale" min="2" max="40" step="0.5" value="11"><span class="val" id="tscaleV">11</span></div>
+        <div class="row"><span class="lbl">Depth mm</span>
+          <input type="range" id="tdepth" min="0.2" max="8" step="0.1" value="2.4"><span class="val" id="tdepthV">2.4</span></div>
+        <div class="row"><span class="lbl">Angle</span>
+          <input type="range" id="tangle" min="0" max="180" step="1" value="0"><span class="val" id="tangleV">0</span></div>
+        <div class="row"><span class="lbl">Edge</span>
+          <input type="range" id="tsharp" min="0" max="1" step="0.05" value="0.6"><span class="val" id="tsharpV">.60</span></div>
+        <div class="row"><span class="lbl">Land width</span>
+          <input type="range" id="tgap" min="0.1" max="0.9" step="0.02" value="0.4"><span class="val" id="tgapV">.40</span></div>
+        <div class="row"><span class="lbl">Detail mm</span>
+          <input type="range" id="tdet" min="0.4" max="4" step="0.1" value="2.0"><span class="val" id="tdetV">2.0</span></div>
+        <div class="row"><span class="lbl">Wall mm</span>
+          <input type="range" id="tedge" min="0.12" max="1.5" step="0.02" value="0.44"><span class="val" id="tedgeV">0.44</span></div>
+        <div class="note">Detail is how often the pattern is sampled &mdash; keep it well under the
+          size above or lugs start dropping out. Wall is how finely the step at the edge of a lug
+          is resolved, and it is the one that costs: triangles are spent only there, on the walls,
+          not on the flats either side.</div>
+        <div class="row"><span class="lbl">Fade out mm</span>
+          <input type="range" id="tfade" min="0" max="60" step="0.5" value="12"><span class="val" id="tfadeV">12.0</span></div>
+        <div class="note">The tread runs over the whole outside of the sole, not just the flat.
+          It is full depth underfoot and thins as it climbs, reaching nothing this far short of
+          the cut &mdash; so it dies out on the sidewall and the top of the shoe is left alone.</div>
+        <div class="note" id="tfadeinfo"></div>
+      </details>
+
+      <details id="pOut">
+        <summary>Export</summary>
+        <div class="btnrow">
+          <button id="exsole">Sole .stl</button>
+          <button id="exupper">Upper .stl</button>
+        </div>
+        <div class="btnrow">
+          <button id="savejson">Save session</button>
+          <button id="loadjson">Load session</button>
+        </div>
+        <input id="jsonin" type="file" accept=".json" style="display:none">
+        <div class="note">Exports are in millimetres, with the sole sitting on z&nbsp;=&nbsp;0.</div>
+      </details>
+
+      <details id="pView">
+        <summary>Display</summary>
+        <div class="row"><span class="lbl">Wireframe</span><input type="checkbox" id="wire"></div>
+        <div class="row"><span class="lbl">Grid</span><input type="checkbox" id="grid" checked></div>
+        <div class="row"><span class="lbl">Shadow</span><input type="checkbox" id="shadow" checked></div>
+        <div class="row"><span class="lbl">Separate</span>
+          <input type="range" id="explode" min="0" max="80" step="1" value="0"><span class="val" id="explodeV">0</span></div>
+      </details>
+
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="view"></div>
+    <div id="views">
+      <button data-v="iso" class="on">Iso</button>
+      <button data-v="left">Left</button>
+      <button data-v="right">Right</button>
+      <button data-v="heel">Heel</button>
+      <button data-v="toe">Toe</button>
+      <button data-v="top">Top</button>
+      <button data-v="bottom">Bottom</button>
+    </div>
+    <div id="parts">
+      <button data-p="both" class="on">Both</button>
+      <button data-p="upper">Upper</button>
+      <button data-p="sole">Sole</button>
+    </div>
+
+    <div id="hud"></div>
+    <div id="drop">drop a .3dm, .stl or .obj</div>
+    <div id="spin">working&hellip;</div>
+    <div id="status">Open a model to start.</div>
+  </div>
+
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="vendor/STLLoader.js"></script>
+<script src="vendor/OBJLoader.js"></script>
+<script src="geom.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

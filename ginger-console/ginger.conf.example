@@ -1,0 +1,18 @@
+{
+  "moonraker": "http://127.0.0.1:7125",
+  "machine": "Ginger",
+  "host": "0.0.0.0",
+  "port": 8088,
+
+  "_token": "A word the page must send. Leave empty while nothing outside the shop can reach this port. Required the moment you put a tunnel in front of it.",
+  "token": "",
+
+  "_api_key": "Only if Moonraker is not configured to trust this host. Settings > API key in Mainsail/Fluidd.",
+  "api_key": "",
+
+  "_trusted": "Callers from these ranges skip the token. Set to [] on a machine running a tunnel, so every request has to prove itself.",
+  "trusted": ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],
+
+  "_allow_console": "Lets the page send a typed gcode line. Off unless you want it.",
+  "allow_console": false
+}

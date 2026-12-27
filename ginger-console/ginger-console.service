@@ -1,0 +1,18 @@
+# Put this on the printer's own host, where Moonraker is already running:
+#   sudo cp ginger-console.service /etc/systemd/system/
+#   sudo systemctl enable --now ginger-console
+[Unit]
+Description=Ginger console
+After=network-online.target moonraker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/ginger-console
+ExecStart=/usr/bin/python3 /home/pi/ginger-console/console.py
+Restart=always
+RestartSec=4
+
+[Install]
+WantedBy=multi-user.target

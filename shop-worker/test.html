@@ -1,0 +1,464 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shop worker tests</title>
+<pre id="out" style="font:13px/1.5 ui-monospace,monospace"></pre>
+<script type="module">
+import worker, { verifyStripeSignature, orderStage, trackOrders, trackingUrl, verifyEtsySignature, etsyFulfil, trackEtsy, carrierOf, pollEtsy, etsyConfigured } from './worker.js';
+
+const out = document.getElementById('out');
+const results = [];
+const log = (ok, name, extra = '') => { results.push(ok); out.textContent += `${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  — ' + extra : ''}\n`; };
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const ENV = {
+  STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_testsecret',
+  SLANT_API_KEY: 'sl_test', SLANT_PLATFORM_ID: 'plat-1', SLANT_FILE_ID: 'file-1',
+  SLANT_FILAMENT_ID: 'fil-white', PRICE_CENTS: '4500', SHIPPING_CENTS: '800',
+  SITE_ORIGIN: 'https://noahtaylor.co', ORDERS_OPEN: 'true',
+};
+
+async function sign(payload, secret, t = Math.floor(Date.now() / 1000)) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${payload}`));
+  return `t=${t},v1=${[...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+// ── fetch mock: routes by "METHOD host/path" ──
+let calls = [], routes = {};
+const realFetch = window.fetch;
+window.fetch = async (url, init = {}) => {
+  const u = new URL(url), method = init.method || 'GET';
+  const key = `${method} ${u.host}${u.pathname}`;
+  calls.push({ key, url: u, init });
+  const h = routes[key];
+  if (!h) return new Response(JSON.stringify({ error: { message: 'unmocked ' + key } }), { status: 500 });
+  const [status, body] = typeof h === 'function' ? h(u, init) : h;
+  return new Response(JSON.stringify(body), { status });
+};
+const reset = r => { calls = []; routes = r; };
+const req = (path, opts = {}) => new Request('https://shop.example.workers.dev' + path, { headers: { Origin: 'https://noahtaylor.co', ...(opts.headers || {}) }, ...opts });
+
+const SESSION = {
+  id: 'cs_test_123', payment_intent: 'pi_1', payment_status: 'paid', metadata: { product: 'flower-grid', quantity: '2' },
+  customer_details: { email: 'buyer@example.com' },
+  shipping_details: { name: 'Ada Buyer', address: { line1: '1 Main St', line2: 'Apt 4', city: 'Chicago', state: 'IL', postal_code: '60601', country: 'US' } },
+};
+const S_SESSION = 'GET api.stripe.com/v1/checkout/sessions/cs_test_123';
+const S_PI = 'GET api.stripe.com/v1/payment_intents/pi_1';
+const S_PI_SET = 'POST api.stripe.com/v1/payment_intents/pi_1';
+const L_GET = 'GET slant3dapi.com/v2/api/orders/SLANT_ABC';
+const PI_NEW = [200, { id: 'pi_1', metadata: { product: 'flower-grid' } }];
+const PI_HAS = [200, { id: 'pi_1', metadata: { product: 'flower-grid', slant_order: 'SLANT_ABC' } }];
+const L_DRAFT = 'POST slant3dapi.com/v2/api/orders';
+const L_PROC = 'POST slant3dapi.com/v2/api/orders/SLANT_ABC';
+const order = status => ({ success: true, message: '', data: { order: { publicId: 'SLANT_ABC', status } } });
+
+async function webhook(event, secret = ENV.STRIPE_WEBHOOK_SECRET) {
+  const body = JSON.stringify(event);
+  return worker.fetch(req('/stripe-webhook', { method: 'POST', body, headers: { 'Stripe-Signature': await sign(body, secret) } }), ENV);
+}
+const completed = { type: 'checkout.session.completed', data: { object: { id: 'cs_test_123' } } };
+
+try {
+  // ── signature ──
+  const p = '{"a":1}';
+  log(await verifyStripeSignature(p, await sign(p, 'whsec_k'), 'whsec_k'), 'valid signature accepted');
+  log(!(await verifyStripeSignature(p + ' ', await sign(p, 'whsec_k'), 'whsec_k')), 'tampered body rejected');
+  log(!(await verifyStripeSignature(p, await sign(p, 'whsec_other'), 'whsec_k')), 'wrong secret rejected');
+  log(!(await verifyStripeSignature(p, await sign(p, 'whsec_k', Math.floor(Date.now() / 1000) - 600), 'whsec_k')), 'stale timestamp rejected');
+  log(!(await verifyStripeSignature(p, null, 'whsec_k')), 'missing header rejected');
+
+  // ── /config ──
+  reset({});
+  let r = await worker.fetch(req('/config'), ENV);
+  log(eq(await r.json(), { open: true, priceCents: 4500, shippingCents: 800, maxQuantity: 10, currency: 'usd' }), '/config returns price');
+  log(r.headers.get('Access-Control-Allow-Origin') === 'https://noahtaylor.co', 'CORS allows site origin');
+  r = await worker.fetch(req('/config'), { ...ENV, ORDERS_OPEN: 'false' });
+  log((await r.json()).open === false, '/config closed when ORDERS_OPEN off');
+
+  // ── /checkout ──
+  reset({ 'POST api.stripe.com/v1/checkout/sessions': [200, { url: 'https://checkout.stripe.com/c/pay/cs_test_123' }] });
+  r = await worker.fetch(req('/checkout', { method: 'POST', body: JSON.stringify({ quantity: 2 }) }), ENV);
+  const co = await r.json();
+  const sent = new URLSearchParams(calls[0].init.body);
+  log(r.status === 200 && co.url.startsWith('https://checkout.stripe.com'), 'checkout returns Stripe URL');
+  log(sent.get('line_items[0][quantity]') === '2' && sent.get('line_items[0][price_data][unit_amount]') === '4500'
+      && sent.get('shipping_options[0][shipping_rate_data][fixed_amount][amount]') === '800'
+      && sent.get('shipping_address_collection[allowed_countries][0]') === 'US'
+      && sent.get('metadata[product]') === 'flower-grid'
+      && sent.get('success_url') === 'https://noahtaylor.co/flower-grid.html?order=success', 'checkout sends price, qty, shipping, US-only, metadata');
+  log(calls[0].init.headers.Authorization === 'Bearer sk_test_x', 'Stripe secret key sent server-side');
+
+  reset({ 'POST api.stripe.com/v1/checkout/sessions': [200, { url: 'https://checkout.stripe.com/c/pay/cs_free' }] });
+  r = await worker.fetch(req('/checkout', { method: 'POST', body: JSON.stringify({ quantity: 1 }) }), { ...ENV, PRICE_CENTS: '3600', SHIPPING_CENTS: '0' });
+  {
+    const fs = new URLSearchParams(calls[0].init.body);
+    log(r.status === 200 && fs.get('line_items[0][price_data][unit_amount]') === '3600'
+        && fs.get('shipping_options[0][shipping_rate_data][fixed_amount][amount]') === '0'
+        && fs.get('shipping_options[0][shipping_rate_data][display_name]') === 'Free shipping'
+        && fs.get('shipping_address_collection[allowed_countries][0]') === 'US', '$36 free shipping: $0 rate labelled Free, address still collected');
+  }
+
+  reset({});
+  r = await worker.fetch(req('/checkout', { method: 'POST', body: JSON.stringify({ quantity: 11 }) }), ENV);
+  log(r.status === 400 && calls.length === 0, 'quantity 11 rejected, Stripe not called');
+  r = await worker.fetch(req('/checkout', { method: 'POST', body: JSON.stringify({ quantity: 0 }) }), ENV);
+  log(r.status === 400, 'quantity 0 rejected');
+  r = await worker.fetch(req('/checkout', { method: 'POST', body: '{}' }), { ...ENV, ORDERS_OPEN: 'false' });
+  log(r.status === 403 && calls.length === 0, 'checkout refused when closed');
+
+  // ── webhook: happy path ──
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_NEW, [L_DRAFT]: [200, order('DRAFT')], [S_PI_SET]: [200, {}], [L_PROC]: [200, order('PAID')] });
+  r = await webhook(completed);
+  const draftCall = calls.find(c => c.key === L_DRAFT);
+  const draftBody = JSON.parse(draftCall.init.body);
+  log(r.status === 200, 'paid webhook -> 200');
+  log(eq(calls.map(c => c.key), [S_SESSION, S_PI, L_DRAFT, S_PI_SET, L_PROC]), 'calls: session, PI lookup, draft, record on PI, process', calls.map(c => c.key).join(' | '));
+  log(new URLSearchParams(calls[3].init.body).get('metadata[slant_order]') === 'SLANT_ABC', 'Slant order id recorded on the Stripe payment');
+  log(eq(draftBody, {
+    platformId: 'plat-1',
+    customer: { details: { email: 'buyer@example.com', address: { name: 'Ada Buyer', line1: '1 Main St', city: 'Chicago', state: 'IL', zip: '60601', country: 'US', line2: 'Apt 4' } } },
+    items: [{ type: 'PRINT', quantity: 2, publicFileServiceId: 'file-1', filamentId: 'fil-white' }],
+  }), 'Slant draft body matches spec', JSON.stringify(draftBody));
+  log(draftCall.init.headers.Authorization === 'Bearer sl_test', 'Slant key sent as Bearer');
+
+  // draft-only mode never charges Slant
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_NEW, [L_DRAFT]: [200, order('DRAFT')], [S_PI_SET]: [200, {}] });
+  {
+    const body = JSON.stringify(completed);
+    r = await worker.fetch(req('/stripe-webhook', { method: 'POST', body, headers: { 'Stripe-Signature': await sign(body, ENV.STRIPE_WEBHOOK_SECRET) } }), { ...ENV, SLANT_DRAFT_ONLY: 'true' });
+  }
+  log(r.status === 200 && eq(calls.map(c => c.key), [S_SESSION, S_PI, L_DRAFT, S_PI_SET]), 'SLANT_DRAFT_ONLY: draft created and recorded, never processed');
+
+  // newer Stripe payload shape
+  reset({ [S_SESSION]: [200, { ...SESSION, shipping_details: undefined, collected_information: { shipping_details: SESSION.shipping_details } }],
+          [S_PI]: PI_NEW, [L_DRAFT]: [200, order('DRAFT')], [S_PI_SET]: [200, {}], [L_PROC]: [200, order('PAID')] });
+  r = await webhook(completed);
+  log(r.status === 200 && calls.some(c => c.key === L_PROC), 'handles collected_information.shipping_details');
+
+  // real Slant shape: process returns the order directly under data
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_NEW, [L_DRAFT]: [200, order('DRAFT')], [S_PI_SET]: [200, {}],
+          [L_PROC]: [200, { success: true, message: '', data: { publicId: 'SLANT_ABC', status: 'QUEUED' } }] });
+  r = await webhook(completed);
+  log(r.status === 200, 'process response with order directly under data -> 200 (live bug 2026-09-30)');
+
+  // ── idempotency ──
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_HAS, [L_GET]: [200, { success: true, message: '', data: { publicId: 'SLANT_ABC', status: 'QUEUED' } }] });
+  r = await webhook(completed);
+  log(r.status === 200 && eq(calls.map(c => c.key), [S_SESSION, S_PI, L_GET]), 'retry after success: no second order');
+
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_HAS, [L_GET]: [200, order('DRAFT')], [L_PROC]: [200, order('PAID')] });
+  r = await webhook(completed);
+  log(r.status === 200 && eq(calls.map(c => c.key), [S_SESSION, S_PI, L_GET, L_PROC]), 'retry after draft-only: processes the recorded draft, no new draft');
+
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_NEW, [L_DRAFT]: [200, order('DRAFT')], [S_PI_SET]: [503, { error: { message: 'down' } }] });
+  r = await webhook(completed);
+  log(r.status === 500 && !calls.some(c => c.key === L_PROC), 'cannot record order on Stripe -> not processed, 500');
+
+  // ── failures ──
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_NEW, [L_DRAFT]: [200, order('DRAFT')], [S_PI_SET]: [200, {}], [L_PROC]: [200, order('PAYMENT_ERROR')] });
+  r = await webhook(completed);
+  log(r.status === 500, 'Slant card declined -> 500 so Stripe retries');
+
+  reset({ [S_SESSION]: [200, SESSION], [S_PI]: PI_NEW, [L_DRAFT]: [503, { success: false, message: 'down' }] });
+  r = await webhook(completed);
+  log(r.status === 500 && !calls.some(c => c.key === L_PROC || c.key === S_PI_SET), 'Slant outage -> 500, nothing ordered');
+
+  reset({ [S_SESSION]: [200, { ...SESSION, payment_status: 'unpaid' }] });
+  r = await webhook(completed);
+  log(r.status === 200 && calls.length === 1, 'unpaid session: no Slant order');
+
+  reset({ [S_SESSION]: [200, { ...SESSION, metadata: { product: 'other' } }] });
+  r = await webhook(completed);
+  log(r.status === 200 && calls.length === 1, 'other product: ignored');
+
+  reset({});
+  r = await webhook(completed, 'whsec_forged');
+  log(r.status === 400 && calls.length === 0, 'forged webhook -> 400, no calls');
+
+  reset({});
+  r = await webhook({ type: 'payment_intent.created', data: { object: { id: 'pi_1' } } });
+  log(r.status === 200 && calls.length === 0, 'unrelated event ignored');
+
+  // ── order-status emails ──
+  const SO = (status, f) => ({ publicId: 'SLANT_ABC', status, fulfillment: f || null,
+    customer: { details: { email: 'buyer@example.com', address: { name: 'Ada Buyer' } } } });
+  const SHIP = { status: 'SHIPPED', trackingNumbers: ['9300120845500086339648'] };
+  log(orderStage(SO('QUEUED')) === null, 'stage: QUEUED -> none');
+  log(orderStage(SO('PRINTING')) === 'production', 'stage: PRINTING -> production');
+  log(orderStage(SO('AWAITING_SHIPMENT')) === 'production', 'stage: awaiting shipment without tracking -> production');
+  log(orderStage(SO('AWAITING_SHIPMENT', SHIP)) === 'shipped', 'stage: label + tracking -> shipped (real Slant shape)');
+  log(orderStage(SO('DELIVERED', SHIP)) === 'delivered', 'stage: DELIVERED -> delivered');
+  log(trackingUrl('9300120845500086339648').includes('usps.com'), 'USPS tracking link');
+
+  const TENV = { ...ENV, RESEND_API_KEY: 're_test', EMAIL_FROM: 'Noah Taylor <orders@noahtaylor.co>', EMAIL_REPLY_TO: 'noah@example.com', TRACKING_EMAILS: 'true' };
+  const PI_LIST = 'GET api.stripe.com/v1/payment_intents';
+  const RESEND = 'POST api.resend.com/emails';
+  const pi = (notified) => ({ id: 'pi_1', status: 'succeeded', metadata: { product: 'flower-grid', slant_order: 'SLANT_ABC', ...(notified ? { notified } : {}) } });
+  const slantGet = o => [200, { success: true, message: '', data: o }];
+
+  reset({ [PI_LIST]: [200, { data: [pi()] }], [L_GET]: slantGet(SO('PRINTING')), [RESEND]: [200, { id: 'em_1' }], [S_PI_SET]: [200, {}] });
+  let tr = await trackOrders(TENV);
+  let mail = JSON.parse(calls.find(c => c.key === RESEND)?.init.body || '{}');
+  log(tr[0]?.stage === 'production' && mail.subject === 'Your Flower Grid is being made' && eq(mail.to, ['buyer@example.com']), 'printing -> "being made" email to customer');
+  log(new URLSearchParams(calls.find(c => c.key === S_PI_SET).init.body).get('metadata[notified]') === 'production', 'records notified=production on the payment');
+  log(mail.from === 'Noah Taylor <orders@noahtaylor.co>' && mail.reply_to === 'noah@example.com' && !/slant/i.test(mail.html + mail.text), 'from/reply-to set, no Slant mention');
+
+  reset({ [PI_LIST]: [200, { data: [pi('production')] }], [L_GET]: slantGet(SO('PRINTING')) });
+  tr = await trackOrders(TENV);
+  log(!calls.some(c => c.key === RESEND), 'same stage again -> no duplicate email');
+
+  reset({ [PI_LIST]: [200, { data: [pi('production')] }], [L_GET]: slantGet(SO('AWAITING_SHIPMENT', SHIP)), [RESEND]: [200, { id: 'em_2' }], [S_PI_SET]: [200, {}] });
+  tr = await trackOrders(TENV);
+  mail = JSON.parse(calls.find(c => c.key === RESEND)?.init.body || '{}');
+  log(mail.subject === 'Your Flower Grid has shipped' && mail.html.includes('9300120845500086339648') && mail.html.includes('usps.com'), 'shipped email has tracking number + link');
+  log(new URLSearchParams(calls.find(c => c.key === S_PI_SET).init.body).get('metadata[notified]') === 'production,shipped', 'records production,shipped');
+
+  reset({ [PI_LIST]: [200, { data: [pi()] }], [L_GET]: slantGet(SO('AWAITING_SHIPMENT', SHIP)), [RESEND]: [200, { id: 'em_3' }], [S_PI_SET]: [200, {}] });
+  tr = await trackOrders(TENV);
+  log(calls.filter(c => c.key === RESEND).length === 1 && new URLSearchParams(calls.find(c => c.key === S_PI_SET).init.body).get('metadata[notified]') === 'production,shipped',
+      'first seen already shipped -> one "shipped" email, production skipped');
+
+  reset({ [PI_LIST]: [200, { data: [pi('production,shipped')] }], [L_GET]: slantGet(SO('DELIVERED', SHIP)), [RESEND]: [200, { id: 'em_4' }], [S_PI_SET]: [200, {}] });
+  tr = await trackOrders(TENV);
+  mail = JSON.parse(calls.find(c => c.key === RESEND)?.init.body || '{}');
+  log(mail.subject === 'Your Flower Grid has arrived', 'delivered -> "has arrived" email');
+
+  reset({ [PI_LIST]: [200, { data: [pi('production,shipped,delivered'), { ...pi(), metadata: { product: 'other' } }, { ...pi(), status: 'requires_payment_method' }] }] });
+  tr = await trackOrders(TENV);
+  log(calls.length === 1, 'skips delivered, other products and unpaid payments');
+
+  reset({ [PI_LIST]: [200, { data: [pi()] }], [L_GET]: slantGet(SO('PRINTING')), [RESEND]: [500, { message: 'down' }], [S_PI_SET]: [200, {}] });
+  tr = await trackOrders(TENV);
+  { const sets = calls.filter(c => c.key === S_PI_SET).map(c => new URLSearchParams(c.init.body).get('metadata[notified]'));
+    log(eq(sets, ['production', '']), 'email fails -> mark rolled back, retried next hour', JSON.stringify(sets)); }
+
+  reset({ [PI_LIST]: [200, { data: [pi()] }], [L_GET]: slantGet(SO('PRINTING')), [S_PI_SET]: [503, { error: { message: 'down' } }], [RESEND]: [200, { id: 'x' }] });
+  tr = await trackOrders(TENV);
+  log(!calls.some(c => c.key === RESEND), 'cannot record on Stripe -> email NOT sent (no repeat risk)');
+
+  reset({ [PI_LIST]: [200, { data: [pi()] }], [L_GET]: slantGet(SO('PRINTING')), [RESEND]: [200, { id: 'em' }], [S_PI_SET]: [200, {}] });
+  tr = await trackOrders(TENV);
+  { const order_ = calls.map(c => c.key); const rc = calls.find(c => c.key === RESEND);
+    log(order_.indexOf(S_PI_SET) < order_.indexOf(RESEND) && rc.init.headers['Idempotency-Key'] === 'pi_1-production', 'records BEFORE sending, with Resend idempotency key'); }
+
+  // simulate a day of hourly runs: one email total
+  { let notified = ''; let sent = 0;
+    for (let h = 0; h < 24; h++) {
+      reset({ [PI_LIST]: [200, { data: [pi(notified)] }], [L_GET]: slantGet(SO('AWAITING_SHIPMENT', SHIP)),
+              [RESEND]: () => { sent++; return [200, { id: 'e' + h }]; },
+              [S_PI_SET]: (u, init) => { notified = new URLSearchParams(init.body).get('metadata[notified]'); return [200, {}]; } });
+      await trackOrders(TENV);
+    }
+    log(sent === 1, '24 hourly runs on an unchanged order -> exactly 1 email', `sent=${sent}`); }
+
+  reset({ [PI_LIST]: [200, { data: [pi()] }], [L_GET]: slantGet(SO('PRINTING')) });
+  tr = await trackOrders({ ...TENV, TRACKING_EMAILS: 'false' });
+  log(!calls.some(c => c.key === RESEND || c.key === S_PI_SET), 'dry run: no email, nothing recorded');
+
+  // ════════ Etsy ════════
+  const ETSY_SECRET_BYTES = crypto.getRandomValues(new Uint8Array(24));
+  const ETSY_SECRET = 'whsec_' + btoa(String.fromCharCode(...ETSY_SECRET_BYTES));
+  const EENV = () => ({ ...ENV, ETSY_API_KEY: 'ek', ETSY_WEBHOOK_SECRET: ETSY_SECRET, ETSY_REFRESH_TOKEN: 'r0', ETSY_SHOP_ID: '555',
+                        ETSY_LISTING_ID: '777', TRACKING_EMAILS: 'true', STATE: kv() });
+  function kv() { const m = new Map(); return { m,
+    get: async k => m.has(k) ? m.get(k) : null, put: async (k, v) => { m.set(k, v); }, delete: async k => { m.delete(k); },
+    list: async ({ prefix }) => ({ keys: [...m.keys()].filter(k => k.startsWith(prefix)).map(name => ({ name })) }) }; }
+  async function esign(id, ts, body, bytes = ETSY_SECRET_BYTES) {
+    const key = await crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}.${ts}.${body}`));
+    return 'v1,' + btoa(String.fromCharCode(...new Uint8Array(mac)));
+  }
+  const now = () => Math.floor(Date.now() / 1000);
+  async function ewebhook(event, env, { id = 'msg_1', ts = now(), bytes } = {}) {
+    const body = JSON.stringify(event);
+    return worker.fetch(req('/etsy-webhook', { method: 'POST', body, headers: { 'webhook-id': id, 'webhook-timestamp': String(ts), 'webhook-signature': await esign(id, ts, body, bytes) } }), env);
+  }
+  const PAID = { event_type: 'ORDER_PAID', shop_id: 555, resource_url: 'https://api.etsy.com/v3/application/shops/555/receipts/9001' };
+  const RECEIPT = { receipt_id: 9001, is_paid: true, name: 'Eve Buyer', first_line: '9 Elm St', second_line: '', city: 'Austin', state: 'TX', zip: '78701',
+                    country_iso: 'US', buyer_email: 'eve@example.com', transactions: [{ listing_id: 777, quantity: 2 }] };
+  const E_TOKEN = 'POST api.etsy.com/v3/public/oauth/token';
+  const E_RCPT = 'GET api.etsy.com/v3/application/shops/555/receipts/9001';
+  const E_TRACK = 'POST api.etsy.com/v3/application/shops/555/receipts/9001/tracking';
+  const etokenOk = [200, { access_token: 'acc', refresh_token: 'r1', expires_in: 3600 }];
+
+  { const h = new Headers({ 'webhook-id': 'm', 'webhook-timestamp': String(now()), 'webhook-signature': await esign('m', now(), 'BODY') });
+    log(await verifyEtsySignature('BODY', h, ETSY_SECRET), 'etsy: valid signature accepted');
+    log(!(await verifyEtsySignature('BODY!', h, ETSY_SECRET)), 'etsy: tampered body rejected');
+    log(!(await verifyEtsySignature('BODY', h, 'whsec_' + btoa('another-secret-value'))), 'etsy: wrong secret rejected');
+    const old = new Headers({ 'webhook-id': 'm', 'webhook-timestamp': String(now() - 900), 'webhook-signature': await esign('m', now() - 900, 'BODY') });
+    log(!(await verifyEtsySignature('BODY', old, ETSY_SECRET)), 'etsy: stale timestamp rejected');
+    const two = new Headers({ 'webhook-id': 'm', 'webhook-timestamp': String(now()), 'webhook-signature': 'v1,AAAA ' + await esign('m', now(), 'BODY') });
+    log(await verifyEtsySignature('BODY', two, ETSY_SECRET), 'etsy: accepts one good signature among several');
+    log(!(await verifyEtsySignature('BODY', new Headers(), ETSY_SECRET)), 'etsy: missing headers rejected'); }
+
+  { const env = EENV(); reset({});
+    const noSecret = await worker.fetch(req('/etsy-webhook', { method: 'POST', body: '{}' }), { ...env, ETSY_WEBHOOK_SECRET: '' });
+    log(noSecret.status === 404, 'etsy: endpoint is off until a secret is configured');
+    const bad = await ewebhook(PAID, env, { bytes: crypto.getRandomValues(new Uint8Array(24)) });
+    log(bad.status === 400 && calls.length === 0, 'etsy: bad signature -> 400, nothing called'); }
+
+  { const env = EENV();
+    reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT], [L_DRAFT]: [200, order('DRAFT')], [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_ABC', status: 'PRINTING' } }] });
+    const r = await ewebhook(PAID, env);
+    const body = JSON.parse(calls.find(c => c.key === L_DRAFT)?.init.body || '{}');
+    log(r.status === 200 && calls.some(c => c.key === L_PROC), 'etsy: paid order -> Slant draft then processed');
+    log(body.items?.[0]?.quantity === 2 && body.items[0].publicFileServiceId === 'file-1' && body.customer.details.address.line1 === '9 Elm St'
+        && body.customer.details.address.state === 'TX' && body.customer.details.email === 'eve@example.com', 'etsy: Slant body has quantity, file, address, email');
+    const eh = calls.find(c => c.key === E_RCPT).init.headers;
+    log(eh['x-api-key'] === 'ek' && eh.Authorization === 'Bearer acc', 'etsy: receipt fetched with api key + bearer token');
+    log(JSON.parse(await env.STATE.get('etsy:receipt:9001')).slant === 'SLANT_ABC', 'etsy: receipt remembered in KV');
+    log(JSON.parse(await env.STATE.get('etsy:oauth')).refresh === 'r1', 'etsy: rotated refresh token stored');
+
+    reset({ [L_GET]: [200, order('PRINTING')] });
+    const again = await ewebhook(PAID, env, { id: 'msg_2' });
+    log(again.status === 200 && !calls.some(c => c.key === L_DRAFT || c.key === L_PROC || c.key === E_RCPT), 'etsy: retried webhook -> only checks the existing Slant order, no second order'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, { ...RECEIPT, transactions: [{ listing_id: 1, quantity: 1 }] }] });
+    await ewebhook(PAID, env);
+    log(!calls.some(c => c.key === L_DRAFT), 'etsy: other listings are ignored'); }
+
+  { const env = EENV();
+    reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT], [L_DRAFT]: [200, order('DRAFT')], [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_LC', status: 'PRINTING' } }] });
+    const r = await ewebhook({ ...PAID, event_type: 'order.paid' }, env);
+    log(r.status === 200 && calls.some(c => c.key === L_DRAFT), 'etsy: the documented lowercase "order.paid" spelling also fulfils'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT] });
+    const r = await ewebhook({ ...PAID, event_type: 'ORDER_CANCELED' }, env);
+    log(r.status === 200 && !calls.some(c => c.key === L_DRAFT || c.key === E_RCPT), 'etsy: other event types are ignored'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, { ...RECEIPT, is_paid: false }] });
+    await ewebhook(PAID, env);
+    log(!calls.some(c => c.key === L_DRAFT), 'etsy: unpaid receipt is not ordered'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, { ...RECEIPT, country_iso: 'CA' }] });
+    const r = await ewebhook(PAID, env);
+    log(r.status === 200 && !calls.some(c => c.key === L_DRAFT), 'etsy: non-US address is not ordered (left for manual handling)'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT] });
+    const r = await ewebhook({ ...PAID, resource_url: 'https://api.etsy.com/v3/application/shops/999/receipts/9001' }, env);
+    log(r.status === 200 && !calls.some(c => c.key === E_RCPT), 'etsy: other shop id is ignored'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT], [L_DRAFT]: [503, { message: 'down' }] });
+    const r = await ewebhook(PAID, env);
+    log(r.status === 500 && (await env.STATE.get('etsy:receipt:9001')) === null, 'etsy: Slant down -> 500 and claim released so Etsy retries'); }
+
+  { const env = EENV(); env.SLANT_DRAFT_ONLY = 'true';
+    reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT], [L_DRAFT]: [200, order('DRAFT')] });
+    await ewebhook(PAID, env);
+    log(calls.some(c => c.key === L_DRAFT) && !calls.some(c => c.key === L_PROC), 'etsy: draft-only mode never processes'); }
+
+  { const env = EENV();   // draft made, but Slant could not charge: retry processes the SAME draft
+    reset({ [E_TOKEN]: etokenOk, [E_RCPT]: [200, RECEIPT], [L_DRAFT]: [200, order('DRAFT')], [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_ABC', status: 'PAYMENT_ERROR' } }] });
+    const r1 = await ewebhook(PAID, env);
+    reset({ [L_GET]: [200, order('PAYMENT_ERROR')], [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_ABC', status: 'PRINTING' } }] });
+    const r2 = await ewebhook(PAID, env, { id: 'msg_3' });
+    log(r1.status === 500 && r2.status === 200 && calls.some(c => c.key === L_PROC) && !calls.some(c => c.key === L_DRAFT),
+        'etsy: card declined -> retry processes the existing draft, no duplicate'); }
+
+  { const env = EENV(); await env.STATE.put('etsy:receipt:9001', JSON.stringify({ claimed: Date.now() })); reset({});
+    const r = await ewebhook(PAID, env);
+    log(r.status === 500 && calls.length === 0, 'etsy: fresh claim from a concurrent delivery -> asks Etsy to retry'); }
+
+  // tracking back to Etsy
+  const SHIPPED = SO('AWAITING_SHIPMENT', SHIP);
+  { const env = EENV(); await env.STATE.put('etsy:receipt:9001', JSON.stringify({ slant: 'SLANT_ABC', created: Date.now(), tracked: false }));
+    reset({ [L_GET]: slantGet(SHIPPED), [E_TOKEN]: etokenOk, [E_TRACK]: [200, {}] });
+    const out1 = await trackEtsy(env);
+    const tb = JSON.parse(calls.find(c => c.key === E_TRACK)?.init.body || '{}');
+    log(out1.length === 1 && tb.tracking_code === '9300120845500086339648' && tb.carrier_name === 'usps', 'etsy: shipped -> tracking + carrier posted to the receipt');
+    reset({}); await trackEtsy(env);
+    log(calls.length === 0, 'etsy: tracked receipt is never posted twice'); }
+
+  { const env = EENV(); await env.STATE.put('etsy:receipt:9001', JSON.stringify({ slant: 'SLANT_ABC', created: Date.now(), tracked: false }));
+    reset({ [L_GET]: slantGet(SO('PRINTING')) }); await trackEtsy(env);
+    log(!calls.some(c => c.key === E_TRACK), 'etsy: still printing -> nothing posted'); }
+
+  { const env = EENV(); await env.STATE.put('etsy:receipt:9001', JSON.stringify({ slant: 'SLANT_ABC', created: Date.now(), tracked: false }));
+    reset({ [L_GET]: slantGet(SHIPPED), [E_TOKEN]: etokenOk, [E_TRACK]: [500, { error: 'down' }] }); await trackEtsy(env);
+    log(JSON.parse(await env.STATE.get('etsy:receipt:9001')).tracked === false, 'etsy: tracking post fails -> rolled back, retried next hour'); }
+
+  { const env = { ...EENV(), TRACKING_EMAILS: 'false' }; await env.STATE.put('etsy:receipt:9001', JSON.stringify({ slant: 'SLANT_ABC', created: Date.now(), tracked: false }));
+    reset({ [L_GET]: slantGet(SHIPPED) }); await trackEtsy(env);
+    log(!calls.some(c => c.key === E_TRACK) && JSON.parse(await env.STATE.get('etsy:receipt:9001')).tracked === false, 'etsy: dry run posts nothing'); }
+
+  /* ── Etsy order poll (the main intake path) ─────────────────────────── */
+  const E_LIST = 'GET api.etsy.com/v3/application/shops/555/receipts';
+  const listOk = rows => [200, { count: rows.length, results: rows }];
+
+  { log(etsyConfigured(EENV()), 'poll: configured when key, shop, listing and KV are all set');
+    log(!etsyConfigured({ ...EENV(), ETSY_API_KEY: '' }), 'poll: off without an api key');
+    log(!etsyConfigured({ ...EENV(), STATE: undefined }), 'poll: off without the KV binding');
+    log(!etsyConfigured({ ...EENV(), ETSY_LISTING_ID: '' }), 'poll: off without a listing id'); }
+
+  { const env = EENV();
+    reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 9001 }]), [E_RCPT]: [200, RECEIPT],
+            [L_DRAFT]: [200, order('DRAFT')], [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_ABC', status: 'PRINTING' } }] });
+    const r = await pollEtsy(env);
+    const q = calls.find(c => c.key === E_LIST).url.searchParams;
+    log(q.get('was_paid') === 'true' && q.get('was_shipped') === 'false' && q.get('was_canceled') === 'false'
+        && Number(q.get('min_created')) > 0 && q.get('limit') === '100',
+        'poll: asks Etsy only for paid, unshipped, uncancelled, recent receipts');
+    log(calls.some(c => c.key === L_DRAFT) && calls.some(c => c.key === L_PROC), 'poll: paid receipt -> Slant draft then processed');
+    log(JSON.parse(await env.STATE.get('etsy:receipt:9001')).slant === 'SLANT_ABC', 'poll: receipt remembered in KV');
+    log(r.length === 1 && r[0].receiptId === '9001', 'poll: reports what it fulfilled');
+
+    // Second run, same still-unshipped receipt: must not order again.
+    reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 9001 }]), [L_GET]: [200, order('PRINTING')] });
+    const again = await pollEtsy(env);
+    log(!calls.some(c => c.key === L_DRAFT || c.key === L_PROC), 'poll: a printing order is not ordered a second time');
+    log(again.length === 0, 'poll: and is not re-reported every hour'); }
+
+  { const env = EENV(); env.ETSY_POLL = 'false';
+    reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 9001 }]) });
+    log((await pollEtsy(env)).length === 0 && calls.length === 0, 'poll: ETSY_POLL=false turns it off'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([]) });
+    log((await pollEtsy(env)).length === 0, 'poll: no paid orders -> nothing happens'); }
+
+  { // One unfulfillable order must not stop the rest of the page.
+    const env = EENV();
+    reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 8000 }, { receipt_id: 9001 }]),
+            'GET api.etsy.com/v3/application/shops/555/receipts/8000': [500, { error: 'boom' }],
+            [E_RCPT]: [200, RECEIPT], [L_DRAFT]: [200, order('DRAFT')],
+            [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_ABC', status: 'PRINTING' } }] });
+    const r = await pollEtsy(env);
+    log(r.length === 1 && r[0].receiptId === '9001', 'poll: a failing receipt is skipped, the next one still ships'); }
+
+  { // A full page means there may be more; a short page is the last one.
+    const env = EENV();
+    const page = n => Array.from({ length: n }, (_, i) => ({ receipt_id: 7000 + i }));
+    let seen = 0;
+    reset({ [E_TOKEN]: etokenOk,
+            [E_LIST]: u => { seen++; return listOk(Number(u.searchParams.get('offset')) === 0 ? page(100) : page(2)); },
+            [E_RCPT]: [200, RECEIPT] });
+    await pollEtsy(env);
+    log(seen === 2, 'poll: pages on through a full page, stops on a short one'); }
+
+  { // Etsy can report a receipt as paid and cancelled or refunded at the same time.
+    for (const bad of ['canceled', 'fully refunded', 'partially refunded']) {
+      const env = EENV();
+      reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 9001 }]), [E_RCPT]: [200, { ...RECEIPT, status: bad }],
+              [L_DRAFT]: [200, order('DRAFT')] });
+      const r = await pollEtsy(env);
+      log(!calls.some(c => c.key === L_DRAFT) && r[0]?.note === `${bad}, not ordered`, `poll: a "${bad}" receipt is never printed`);
+    }
+    const env = EENV();
+    reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 9001 }]), [E_RCPT]: [200, { ...RECEIPT, status: 'paid' }],
+            [L_DRAFT]: [200, order('DRAFT')], [L_PROC]: [200, { success: true, data: { publicId: 'SLANT_ABC', status: 'PRINTING' } }] });
+    await pollEtsy(env);
+    log(calls.some(c => c.key === L_DRAFT), 'poll: a "paid" receipt is printed'); }
+
+  { const env = EENV(); reset({ [E_TOKEN]: etokenOk, [E_LIST]: listOk([{ receipt_id: 9001 }]), [E_RCPT]: [200, { ...RECEIPT, country_iso: 'CA' }] });
+    const r = await pollEtsy(env);
+    log(!calls.some(c => c.key === L_DRAFT) && r[0].note === 'non-US address, left for manual handling',
+        'poll: non-US address is reported, not ordered'); }
+
+  log(carrierOf('1Z999AA10123456784') === 'ups' && carrierOf('123456789012') === 'fedex' && carrierOf('9300120845500086339648') === 'usps', 'etsy: carrier guessed from tracking number');
+} catch (e) {
+  log(false, 'harness crashed', e.stack);
+}
+window.fetch = realFetch;
+out.textContent += `\n${results.filter(Boolean).length}/${results.length} passed\n`;
+document.title = results.every(Boolean) ? 'ALL PASS' : 'FAILURES';
+</script>
