@@ -131,6 +131,15 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
 #status b{font-weight:500;color:var(--t1)}
 #status span{font-variant-numeric:tabular-nums}
 #st-msg{color:var(--t1);transition:opacity .3s var(--ease);margin-left:auto}
+.cut{display:flex;align-items:center;justify-content:center;gap:5px;letter-spacing:0}
+.cut svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4}
+/* the chamber in hand */
+#ov .halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linejoin:round;opacity:.85}
+#ov .mark{fill:var(--ink);fill-opacity:.07;stroke:var(--ink);stroke-width:3;stroke-linejoin:round;
+  animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{50%{fill-opacity:.2;stroke-width:4.4}}
+.seg button:disabled{opacity:.35;pointer-events:none}
+.num:disabled{opacity:.35;cursor:default}
 .btn:disabled{opacity:.35;pointer-events:none}
 .gridw .btn{flex:1 1 22%;font-size:11px;letter-spacing:0;padding:5px 2px}
 .num{min-width:0}
@@ -264,10 +273,11 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    That is the whole of the layout, and it is always buildable, because
    every panel has two others to stand between.
 
-   THE DRAWER is as the design file has it: a front and a back the size
-   of the chamber less a sixteenth all round, flush with the front and
-   the rear of the case. The sides and the bottom join the two, dowelled
-   like everything else.
+   THE DRAWER is a front the size of the chamber less a sixteenth all
+   round, flush with the front of the case as the design file has it,
+   and a back to match it. The sides and the bottom join the two,
+   dowelled like everything else. It runs back to a panel that closes
+   the case behind it, which a drawer always has.
 
    One scene unit is one inch, because the design files are in inches.
    ══════════════════════════════════════════════════════════════════ */
@@ -487,20 +497,20 @@ function build(){
   const chamber = (n, cx0, cx1, cz0, cz1, bd) => {
     cells.push({ n, x0:cx0, x1:cx1, z0:cz0, z1:cz1 });
     spans = Math.max(spans, cx1-cx0);
-    if(!n.dr){
-      if(S.back){
-        const p = add(parted('Back','back', 1, 0, [cx0,b-t,cz0], [cx1,b,cz1], { leaf:n.id }));
-        for(const k of ['L','R','B','T']) join(bd[k], p);
-      }
-      return;
+    /* a drawer always has the case closed behind it; an open chamber
+       has a back if it is asked for */
+    if(n.dr || S.back){
+      const p = add(parted('Back','back', 1, 0, [cx0,b-t,cz0], [cx1,b,cz1], { leaf:n.id }));
+      for(const k of ['L','R','B','T']) join(bd[k], p);
     }
-    const X = { leaf:n.id }, r = REVEAL;
+    if(!n.dr) return;
+    const X = { leaf:n.id }, r = REVEAL, e = b - t - r;       // e: where the drawer stops
     const a0 = cx0+r, a1 = cx1-r, z0 = cz0+r, z1 = cz1-r - (S.lip ? LIP : 0);
     const F  = add(parted('Drawer front','front', 1, 0, [a0,f,z0],   [a1,f+t,z1], X));
-    const K  = add(parted('Drawer back', 'dback', 1, 0, [a0,b-t,z0], [a1,b,z1], X));
-    const s0 = add(parted('Drawer side', 'dside', 0, 1, [a0,f+t,z0],   [a0+t,b-t,z1], X));
-    const s1 = add(parted('Drawer side', 'dside', 0, 1, [a1-t,f+t,z0], [a1,b-t,z1], X));
-    const bt = add(parted('Drawer bottom','dbot', 2, 0, [a0+t, f+t, z0+BOTUP], [a1-t, b-t, z0+BOTUP+t], X));
+    const K  = add(parted('Drawer back', 'dback', 1, 0, [a0,e-t,z0], [a1,e,z1], X));
+    const s0 = add(parted('Drawer side', 'dside', 0, 1, [a0,f+t,z0],   [a0+t,e-t,z1], X));
+    const s1 = add(parted('Drawer side', 'dside', 0, 1, [a1-t,f+t,z0], [a1,e-t,z1], X));
+    const bt = add(parted('Drawer bottom','dbot', 2, 0, [a0+t, f+t, z0+BOTUP], [a1-t, e-t, z0+BOTUP+t], X));
     for(const p of [s0,s1]){ join(F,p); join(K,p); }
     for(const p of [F,K,s0,s1]) join(p, bt);
   };
@@ -510,7 +520,8 @@ function build(){
 /* where each piece is drawn, as against where it goes: drawers come
    forward, and Apart spreads the lot off its own centre so that every
    dowel comes clear of its hole */
-const pullOf = n => (n.o || 0)*(S.D - S.t*2)*0.82;
+const runOf  = () => (S.D - S.t*3)*0.82;               // how far one comes out
+const pullOf = n => (n.o || 0)*runOf();
 function offsets(){
   const e = S.apart, by = new Map(cells.map(c => [c.n.id, c]));
   for(const p of parts){
@@ -546,7 +557,7 @@ function splitSel(dir){
     const s = split(dir, [n, twin]);
     if(p) p.kids[i] = s; else S.tree = s;
   }
-  done(dir === 'x' ? 'Split side by side' : 'Split one over the other');
+  done(dir === 'x' ? 'Split vertical' : 'Split horizontal');
 }
 function removeSel(){
   const h = sel(); if(!h) return;
@@ -1200,7 +1211,7 @@ function restore(i){
   const [v, tree] = JSON.parse(hist[i]), was = S.col;
   KEEP.forEach((k,j) => { S[k] = v[j]; });
   S.tree = tree;
-  if(!sel()) S.sel = leaves()[0].id;
+  if(S.sel && !sel()) S.sel = leaves()[0].id;
   if(was !== S.col && window.Finish) window.Finish.set(S.col);
   hi = i; remake(); sync();
 }
@@ -1272,7 +1283,7 @@ addEventListener('pointermove', e => {
   }
   const pp = drag.pp, w = pp.n > 1e-9 ? (dx*pp.x + dy*pp.y)/pp.n : 0, g = drag.g;
   if(g.kind === 'open'){
-    find(g.leaf).n.o = clamp(drag.v0 + w/((S.D - S.t*2)*0.82), 0, 1);
+    find(g.leaf).n.o = clamp(drag.v0 + w/runOf(), 0, 1);
     repose(); return;
   }
   if(g.kind === 'dim') setDim(g.key, drag.v0 + w*g.gain);
@@ -1292,6 +1303,7 @@ function drop(){
         else tap = { id:g.leaf, t:now };
       }
       else if(g){ if(g.faceKey) goFace(g.faceKey); else goPlan(); }
+      else S.sel = 0;                    // off the object: let go
     }
     else if(d.kind === 'dim' || d.kind === 'panel') snap();
   }
@@ -1314,18 +1326,22 @@ viewEl.addEventListener('wheel', e => {
   S.scale = clamp(S.scale*Math.exp(e.deltaY*0.0014), 4, 500);
 }, { passive:false });
 /* the chamber in hand, marked at its mouth */
+ovEl.innerHTML = '<g visibility="hidden"><polygon class="halo"/><polygon class="mark"/></g>';
+const markEl = ovEl.firstChild;
 let marked = '';
 function overlay(){
-  let s = '';
+  let pts = '';
   const c = cells.find(q => q.n.id === S.sel);
   if(c && S.apart < 0.01 && basis().fwd[1] > 0.02){
     const y = -S.D/2 - (c.n.dr ? pullOf(c.n) : 0);
-    const q = [[c.x0,c.z0],[c.x1,c.z0],[c.x1,c.z1],[c.x0,c.z1]].map(a => project([a[0],y,a[1]]));
-    const pts = q.map(a => a.map(v => v.toFixed(1)).join(',')).join(' ');
-    s = '<polygon points="' + pts + '" fill="none" stroke="var(--paper)" stroke-width="4" opacity=".75"/>' +
-        '<polygon points="' + pts + '" fill="none" stroke="var(--ink)" stroke-width="1.8"/>';
+    pts = [[c.x0,c.z0],[c.x1,c.z0],[c.x1,c.z1],[c.x0,c.z1]]
+      .map(a => project([a[0],y,a[1]]).map(v => v.toFixed(1)).join(',')).join(' ');
   }
-  if(s !== marked){ marked = s; ovEl.innerHTML = s; }
+  if(pts === marked) return;
+  marked = pts;
+  /* moved, never redrawn, so the pulse keeps its beat while it turns */
+  markEl.setAttribute('visibility', pts ? 'visible' : 'hidden');
+  if(pts) for(const p of markEl.children) p.setAttribute('points', pts);
 }
 /* The pointer should say which way a face will travel, not just that
    it travels. One glyph - a bar for the face with the axis drawn
@@ -1686,11 +1702,17 @@ function buildPanel(){
 
   const sc = sect('Chamber');
   seg(sc, 'dr', '', [['Drawer', true, () => setDrawer(true)], ['Open', false, () => setDrawer(false)]]);
-  const g1 = el('div','grid2'); g1.style.margin = '5px 0 7px';
-  button(g1, 'Split across', () => splitSel('x'), 'Two chambers side by side (V)').id = 'b-x';
-  button(g1, 'Split up', () => splitSel('z'), 'Two chambers one over the other (H)').id = 'b-z';
-  button(g1, 'Remove', removeSel, 'Give its room to its neighbour (Delete)').id = 'b-rm';
+  const g1 = el('div','grid2'); g1.style.margin = '5px 0 4px';
+  const cutBtn = (id, word, d, fn, tip) => {
+    const b = button(g1, '', fn, tip); b.id = id; b.classList.add('cut');
+    b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 2.5h13v11h-13z' + d + '"/></svg>' + word;
+  };
+  cutBtn('b-x', 'Split vertical', 'M8 2.5v11', () => splitSel('x'), 'An upright divider: two chambers side by side (V)');
+  cutBtn('b-z', 'Split horizontal', 'M1.5 8h13', () => splitSel('z'), 'A level shelf: two chambers one over the other (H)');
   sc.appendChild(g1);
+  const g3 = el('div','grid2'); g3.style.margin = '0 0 7px';
+  button(g3, 'Remove chamber', removeSel, 'Give its room to its neighbour (Delete)').id = 'b-rm';
+  sc.appendChild(g3);
   figure(sc, 'cw', 'Clear width', 'in', () => sel() ? sel().n.cw : 0, v => setCell('x', v), 0.0625);
   figure(sc, 'ch', 'Clear height', 'in', () => sel() ? sel().n.ch : 0, v => setCell('z', v), 0.0625);
   const hc = el('p','hint',''); hc.id = 'h-cell'; sc.appendChild(hc);
@@ -1701,8 +1723,8 @@ function buildPanel(){
   seg(sg, 'all', 'Drawers', [['On', true, () => allDrawers(true)], ['Off', false, () => allDrawers(false)]]);
   seg(sg, 'lip', 'Pull', [['Plain', false, () => { S.lip = false; done('Plain fronts'); }],
                           ['Finger gap', true, () => { S.lip = true; done('An inch off the top of every drawer'); }]]);
-  seg(sg, 'back', 'Back', [['On', true, () => { S.back = true; done('Backs in the open chambers'); }],
-                           ['Off', false, () => { S.back = false; done('Open right through'); }]]);
+  seg(sg, 'back', 'Back', [['All', true, () => { S.back = true; done('A back in every chamber'); }],
+                           ['Drawers only', false, () => { S.back = false; done('Open chambers run right through'); }]]);
 
   const s1 = sect('Size');
   for(const k of DK){
@@ -1758,7 +1780,8 @@ function syncPanel(){
   put('t', trim(S.t));
   const g = gridNow(); put('gx', g ? g[0] : ''); put('gz', g ? g[1] : '');
   const h = sel();
-  if(h){ put('cw', trim(h.n.cw)); put('ch', trim(h.n.ch)); }
+  put('cw', h ? trim(h.n.cw) : ''); put('ch', h ? trim(h.n.ch) : '');
+  for(const b of [$('b-x'), $('b-z'), $('n-cw'), $('n-ch'), ...$('seg-dr').children]) b.disabled = !h;
   pick('dr', h ? h.n.dr : null);
   $('b-rm').disabled = !h || !h.p;
   const all = leaves(), dr = all.filter(n => n.dr).length;
@@ -1776,9 +1799,10 @@ function syncPanel(){
   if(h){
     const n = h.n, r = REVEAL*2, d = S.t;
     $('h-cell').innerHTML = n.dr
-      ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-2*d) + ' × ' + inch(n.ch-r-(S.lip?LIP:0)-BOTUP-d) + ' in.'
+      ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.lip?LIP:0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
   }
+  else $('h-cell').textContent = 'Nothing picked. Click a chamber.';
   $('h-size').innerHTML = mm(S.W) + ' × ' + mm(S.D) + ' × ' + mm(S.H) + ' mm. The longest unsupported span is ' + inch(spans) + ' in' +
     (spans > 36 ? ' - long for ' + trim(S.t) + ' in sheet under a heavy load. Split it to stiffen it.' : '.');
   [...$('swatches').children].forEach(b => press(b, FIN[+b.dataset.i].hex === S.col));
@@ -1802,8 +1826,8 @@ function syncPanel(){
    ══════════════════════════════════════════════════════════════════ */
 function setHint(){
   $('hint').textContent = glErr ? 'The view could not be built here: ' + glErr
-    : innerWidth <= 880 ? 'Tap a chamber to pick it — pull a drawer to open it — drag off it to turn.'
-    : 'Click a chamber to pick it, twice to put a drawer in or take it out. Pull a drawer to open it, a panel to move it, a side or the top to resize. Drag off it to turn.';
+    : innerWidth <= 880 ? 'Tap a chamber to pick it, off it to let go — pull a drawer to open it — drag to turn.'
+    : 'Click a chamber to pick it, off the object to let go, twice to put a drawer in or take it out. Pull a drawer to open it, a panel to move it, a side or the top to resize. Drag off it to turn.';
 }
 function sync(){
   syncOpts();
