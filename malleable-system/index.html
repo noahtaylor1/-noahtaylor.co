@@ -75,6 +75,14 @@ button,input,select{font:inherit;color:inherit}
 .cat:hover{background:var(--ink);color:var(--paper)}
 .cat[aria-current="true"]{background:var(--ink);color:var(--paper)}
 .cat em{font-style:normal;opacity:.55;margin-left:7px;letter-spacing:0;text-transform:none}
+/* a label on the row, and a build stamp. Without one there is no way
+   to tell a cached page from the current one by looking at it, which
+   cost a round trip. */
+.catmark{flex:none;display:flex;align-items:center;gap:8px;padding:0 13px;
+  border-right:1px solid var(--rule);font-size:10px;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--t2);white-space:nowrap}
+.catmark b{font-weight:600;color:var(--ink)}
+.catmark span{opacity:.5;letter-spacing:.02em;text-transform:none}
 .chip{padding:3px 8px;background:none;border:1px solid var(--rule);border-radius:999px;cursor:pointer;
   font-size:11px;color:var(--t2);white-space:nowrap;
   transition:background .14s var(--ease),color .14s var(--ease),border-color .14s var(--ease)}
@@ -4006,6 +4014,10 @@ function openProduct(key){
 }
 
 const catalogEl = document.getElementById('catalog');
+const mark = document.createElement('div');
+mark.className = 'catmark';
+mark.innerHTML = '<b>Catalog</b><span>build 27 Dec 03:02</span>';
+catalogEl.appendChild(mark);
 for(const key of Object.keys(ARCH)){
   if(key.indexOf('sys_') !== 0) continue;
   const A = ARCH[key];
