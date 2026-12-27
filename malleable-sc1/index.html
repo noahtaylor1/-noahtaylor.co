@@ -131,6 +131,13 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
 #status b{font-weight:500;color:var(--t1)}
 #status span{font-variant-numeric:tabular-nums}
 #st-msg{color:var(--t1);transition:opacity .3s var(--ease);margin-left:auto}
+#zoom{position:absolute;right:10px;top:10px;display:flex;background:var(--chrome);border:1px solid var(--rule);
+  border-radius:2px;cursor:default}
+#zoom button{min-width:30px;height:28px;padding:0 8px;background:none;border:0;border-right:1px solid var(--rule);
+  font-size:12px;font-weight:500;cursor:pointer}
+#zoom button:last-child{border-right:0}
+#zoom button:hover{background:var(--ink);color:var(--paper)}
+#zoom button:focus-visible{outline:1.5px solid var(--ink);outline-offset:1px}
 .cut{display:flex;align-items:center;justify-content:center;gap:5px;letter-spacing:0}
 .cut svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4}
 /* the chamber in hand */
@@ -230,6 +237,7 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
       <canvas id="gl"></canvas>
       <svg id="ov"></svg>
       <div id="hint"></div>
+      <div id="zoom"><button type="button" aria-label="Zoom out">−</button><button type="button" title="Fit to view (F)">Fit</button><button type="button" aria-label="Zoom in">+</button></div>
     </div>
   </div>
 
@@ -688,7 +696,7 @@ function allDrawers(on){
   for(const n of leaves()){ n.dr = on; if(!on) n.o = 0; }
   done(on ? 'Drawers throughout' : 'No drawers');
 }
-function done(msg){ remake(); snap(); sync(); if(msg) say(msg); }
+function done(msg){ remake(); reframe(); snap(); sync(); if(msg) say(msg); }
 
 /* ── the figures ──────────────────────────────────────────────────── */
 const DIMS = {
@@ -1184,9 +1192,10 @@ const basis = () => basisOf(A.az, A.el);
 const viewEl = document.getElementById('view');
 const ovEl = document.getElementById('ov');
 let vw = 0, vh = 0, fitted = false;
+let coarse = false;       // fewer pixels while moving, only where the machine cannot keep up
 function resize(){
   const r = viewEl.getBoundingClientRect();
-  const dpr = Math.min(devicePixelRatio || 1, 1.75);
+  const dpr = Math.min(devicePixelRatio || 1, 1.75)*(coarse ? 0.6 : 1);
   vw = r.width; vh = r.height;
   const w = Math.max(1, Math.round(r.width*dpr)), h = Math.max(1, Math.round(r.height*dpr));
   if(cvs.width !== w || cvs.height !== h){ cvs.width = w; cvs.height = h; }
@@ -1287,19 +1296,47 @@ function pxPer(axis){
 /* ══════════════════════════════════════════════════════════════════
    6 · VIEW
    ══════════════════════════════════════════════════════════════════ */
-let userFramed = false;
-function fitView(){
-  userFramed = false;
-  const b = basisOf(S.az, S.el), { lo, hi } = bounds();
-  let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
-  for(const x of [lo[0],hi[0]]) for(const y of [lo[1],hi[1]]) for(const z of [lo[2],hi[2]]){
-    const u = x*b.right[0]+y*b.right[1]+z*b.right[2], v = x*b.up[0]+y*b.up[1]+z*b.up[2];
-    u0 = Math.min(u0,u); u1 = Math.max(u1,u); v0 = Math.min(v0,v); v1 = Math.max(v1,v);
-  }
-  const u = (u0+u1)/2, v = (v0+v1)/2;
-  S.tx = b.right[0]*u + b.up[0]*v; S.ty = b.right[1]*u + b.up[1]*v; S.tz = b.right[2]*u + b.up[2]*v;
+let userFramed = false, framed = null;   // framed: what the view was last set to hold
+/* where the object is and how much paper it wants, from an angle. It is
+   turned about its own middle, or a big one swings out of the view. */
+function fitOf({ lo, hi }, az, el){
+  const b = basisOf(az, el), h = lo.map((v,k) => (hi[k]-v)/2);
+  const half = ax => Math.abs(ax[0])*h[0] + Math.abs(ax[1])*h[1] + Math.abs(ax[2])*h[2];
   const aspect = Math.max(0.4, vw/Math.max(vh,1));
-  S.scale = Math.max(v1-v0, (u1-u0)/aspect)*1.3 + 2;
+  return { c:lo.map((v,k) => (v+hi[k])/2), scale:Math.max(2*half(b.up), 2*half(b.right)/aspect)*1.3 + 2 };
+}
+function fitView(){
+  userFramed = false; framed = bounds();
+  const F = fitOf(framed, S.az, S.el);
+  [S.tx, S.ty, S.tz] = F.c; S.scale = F.scale;
+}
+/* the object changed size. A view we chose is chosen again; one the
+   person zoomed or moved keeps its place on the object, in proportion. */
+function reframe(){
+  const now = bounds(), was = framed;
+  if(was && now.lo.concat(now.hi).every((v,k) => Math.abs(v - was.lo.concat(was.hi)[k]) < 1e-6)) return;
+  if(!userFramed || !was){ fitView(); return; }
+  const a = fitOf(was, S.az, S.el), b = fitOf(now, S.az, S.el), k = b.scale/a.scale;
+  ['tx','ty','tz'].forEach((t,n) => { S[t] = b.c[n] + (S[t]-a.c[n])*k; });
+  S.scale *= k; framed = now;
+}
+/* nearer or further, holding still whatever is under (sx, sy) */
+function zoomAt(k, sx, sy){
+  const F = fitOf(bounds(), S.az, S.el), was = S.scale;
+  S.scale = clamp(was*k, F.scale*0.05, F.scale*5);
+  const d = was - S.scale, b = basisOf(S.az, S.el), u = (sx-vw/2)/vh*d, v = -(sy-vh/2)/vh*d;
+  S.tx += b.right[0]*u + b.up[0]*v; S.ty += b.right[1]*u + b.up[1]*v; S.tz += b.right[2]*u + b.up[2]*v;
+  userFramed = true;
+}
+/* the view is being moved by hand: how closely the picture follows, in
+   seconds behind, until the hand has been off it a moment */
+let handAt = -1e9, handTau = 0;
+function hands(tau){ handAt = performance.now(); handTau = tau; }
+/* slid across the paper, in pixels */
+function slide(dx, dy){
+  const b = basisOf(S.az, S.el), k = S.scale/Math.max(vh,1);
+  S.tx += (-b.right[0]*dx + b.up[0]*dy)*k; S.ty += (-b.right[1]*dx + b.up[1]*dy)*k; S.tz += (-b.right[2]*dx + b.up[2]*dy)*k;
+  userFramed = true;
 }
 function turnTo(az, el){
   let want = az;
@@ -1338,7 +1375,7 @@ function restore(i){
   S.tree = tree;
   if(S.sel && !sel()) S.sel = leaves()[0].id;
   if(was !== S.col && window.Finish) window.Finish.set(S.col);
-  hi = i; remake(); sync();
+  hi = i; remake(); reframe(); sync();
 }
 const undo = () => { if(hi > 0){ restore(hi-1); say('Undo'); } };
 const redo = () => { if(hi < hist.length-1){ restore(hi+1); say('Redo'); } };
@@ -1377,9 +1414,34 @@ function grabAt(sx, sy){
   if(p.role === 'side')   return pull('dim', 0, p.lo[0] < 0 ? -1 : 1, { key:'W', gain:2 });
   return g;
 }
+/* Safari has its own word for a pinch on a trackpad */
+let gest = 1;
+viewEl.addEventListener('gesturestart', e => { e.preventDefault(); gest = 1; });
+viewEl.addEventListener('gesturechange', e => {
+  e.preventDefault();
+  if(touches.size || !(e.scale > 0)) return;            // on a phone the fingers are followed below
+  const r = viewEl.getBoundingClientRect();
+  zoomAt(Math.pow(gest/e.scale, 1.4), e.clientX - r.left, e.clientY - r.top); gest = e.scale; hands(0);
+});
+viewEl.addEventListener('gestureend', e => e.preventDefault());
+/* two fingers: apart to come nearer, together to go back, and the pair
+   of them moved to slide the paper */
+const touches = new Map(); let pinch = null;
+const spread = () => {
+  const [a, b] = [...touches.values()], r = viewEl.getBoundingClientRect();
+  return { d:Math.max(8, Math.hypot(a.x-b.x, a.y-b.y)), x:(a.x+b.x)/2 - r.left, y:(a.y+b.y)/2 - r.top };
+};
 viewEl.addEventListener('pointerdown', e => {
+  if(e.pointerType === 'touch'){
+    touches.set(e.pointerId, { x:e.clientX, y:e.clientY });
+    if(touches.size === 2){
+      if(drag && (drag.kind === 'dim' || drag.kind === 'panel') && drag.moved > 3) snap();
+      drag = null; dragging = false; pinch = spread(); viewEl.setPointerCapture(e.pointerId); return;
+    }
+    if(touches.size > 2) return;
+  }
   if(e.button === 1 || spaceDown){
-    drag = { kind:'pan', sx:e.clientX, sy:e.clientY, tx:S.tx, ty:S.ty, tz:S.tz };
+    drag = { kind:'pan', sx:e.clientX, sy:e.clientY };
     dragging = true; viewEl.setPointerCapture(e.pointerId); return;
   }
   if(e.button !== 0) return;
@@ -1396,15 +1458,19 @@ viewEl.addEventListener('pointerdown', e => {
   }
   dragging = true;
 });
+const lift = e => { if(touches.delete(e.pointerId) && touches.size < 2) pinch = null; };
+addEventListener('pointerup', lift); addEventListener('pointercancel', lift);
 addEventListener('pointermove', e => {
+  if(touches.has(e.pointerId)) touches.set(e.pointerId, { x:e.clientX, y:e.clientY });
+  if(pinch && touches.size === 2){
+    const p = spread();
+    slide(p.x-pinch.x, p.y-pinch.y); zoomAt(pinch.d/p.d, p.x, p.y); hands(0);
+    pinch = p; return;
+  }
   if(!drag) return;
   const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
   if(drag.kind === 'pan'){
-    userFramed = true;
-    const b = basis(), k = A.scale/Math.max(vh,1);
-    S.tx = drag.tx - b.right[0]*dx*k + b.up[0]*dy*k;
-    S.ty = drag.ty - b.right[1]*dx*k + b.up[1]*dy*k;
-    S.tz = drag.tz - b.right[2]*dx*k + b.up[2]*dy*k;
+    slide(dx - (drag.px||0), dy - (drag.py||0)); drag.px = dx; drag.py = dy; hands(0);
     return;
   }
   drag.moved = Math.max(drag.moved, Math.hypot(dx,dy));
@@ -1413,6 +1479,8 @@ addEventListener('pointermove', e => {
     if(S.face || S.plan){ S.face = null; S.plan = false; sync(); }
     S.az = drag.az + dx*0.008;
     S.el = clamp(drag.el + dy*0.006, -8*RAD, 88*RAD);
+    /* step back if turning it would run it off the paper */
+    if(!userFramed) S.scale = Math.max(S.scale, fitOf(bounds(), S.az, S.el).scale*0.86);
     return;
   }
   const pp = drag.pp, w = pp.n > 1e-9 ? (dx*pp.x + dy*pp.y)/pp.n : 0, g = drag.g;
@@ -1440,7 +1508,7 @@ function drop(){
       else if(g){ if(g.faceKey) goFace(g.faceKey); else goPlan(); }
       else { S.sel = 0; S.edge = null; shutting = new Set(leaves().map(n => n.id)); }   // off the object: let go, and shut the drawers
     }
-    else if(d.kind === 'dim' || d.kind === 'panel') snap();
+    else if(d.kind === 'dim' || d.kind === 'panel'){ snap(); reframe(); }
   }
   setCursor(); sync();
 }
@@ -1457,8 +1525,14 @@ viewEl.addEventListener('pointermove', e => {
 });
 viewEl.addEventListener('pointerleave', () => { if(!drag) setCursor(); });
 viewEl.addEventListener('wheel', e => {
-  e.preventDefault(); userFramed = true;
-  S.scale = clamp(S.scale*Math.exp(e.deltaY*0.0014), 4, 500);
+  e.preventDefault();
+  const r = viewEl.getBoundingClientRect();
+  /* A mouse may count in lines. A trackpad sends a stream of small steps
+     and wants to be followed exactly; a wheel sends one large one, which
+     is held back and smoothed. A pinch arrives as a wheel with ctrl held. */
+  const d = e.deltaY*(e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1), big = Math.abs(d) >= 80;
+  zoomAt(Math.exp(e.ctrlKey ? clamp(d*0.016, -0.3, 0.3) : 0.005*d/(1 + Math.abs(d)/80)), e.clientX - r.left, e.clientY - r.top);
+  big ? hands(0.03) : hands(0);
 }, { passive:false });
 /* the chamber in hand, marked at its mouth */
 ovEl.innerHTML = '<g visibility="hidden"><polygon class="halo"/><polygon class="mark"/></g>';
@@ -1795,7 +1869,7 @@ function figure(parent, id, label, unitText, get, set, per){
   i.addEventListener('pointermove', e => {
     if(!nd || !per) return;
     const dx = e.clientX - nd.x;
-    if(Math.abs(dx) > 1){ nd.moved = true; set(nd.v + dx*per); remake(); sync(); }
+    if(Math.abs(dx) > 1){ nd.moved = true; set(nd.v + dx*per); remake(); reframe(); sync(); }
   });
   i.addEventListener('pointerup', () => {
     if(nd && !nd.moved){ i.focus(); i.select(); } else if(nd) snap();
@@ -1803,7 +1877,7 @@ function figure(parent, id, label, unitText, get, set, per){
   });
   i.addEventListener('change', () => {
     const v = parseFloat(i.value);
-    if(isFinite(v)){ set(v); remake(); snap(); if(!userFramed) fitView(); }
+    if(isFinite(v)){ set(v); remake(); reframe(); snap(); }
     i.blur(); sync();
   });
   i.addEventListener('blur', () => sync());
@@ -1878,7 +1952,7 @@ function buildPanel(){
   const s1 = sect('Size');
   for(const k of DK){
     figure(s1, k, DIMS[k].label, 'in', () => S[k], v => setDim(k, v), 0.0625);
-    slider(s1, k, DIMS[k].label, v => { setDim(k, v); remake(); sync(); }, () => { snap(); fitView(); });
+    slider(s1, k, DIMS[k].label, v => { setDim(k, v); remake(); reframe(); sync(); }, snap);
   }
   const h1 = el('p','hint',''); h1.id = 'h-size'; s1.appendChild(h1);
 
@@ -1886,9 +1960,9 @@ function buildPanel(){
   seg(s2, 'view', '', [['Iso','iso',goIso],['Front','F',() => goFace('F')],['End','R',() => goFace('R')],['Plan','plan',goPlan]]);
   const lab = t => { const r = el('div','row'); r.style.margin = '6px 0 0'; r.appendChild(el('label',null,t)); s2.appendChild(r); };
   lab('Drawers open');
-  const so = slider(s2, 'open', 'Drawers open', v => { shutting = null; for(const n of leaves()) if(n.dr) n.o = v; repose(); if(!userFramed) fitView(); });
+  const so = slider(s2, 'open', 'Drawers open', v => { shutting = null; for(const n of leaves()) if(n.dr) n.o = v; repose(); reframe(); });
   lab('Pieces apart');
-  const sa = slider(s2, 'apart', 'Pieces apart', v => { S.apart = v; repose(); if(!userFramed) fitView(); });
+  const sa = slider(s2, 'apart', 'Pieces apart', v => { S.apart = v; repose(); reframe(); });
   for(const x of [so, sa]){ x.min = 0; x.max = 1; x.value = 0; }
 
   const sf = sect('Finish'), swg = el('div','swg'); swg.id = 'swatches';
@@ -2000,16 +2074,22 @@ function shut(dt){
   if(left){ repose(); return; }
   shutting = null;
   $('s-open').value = 0;
-  if(!userFramed && !leaves().some(n => n.o)) fitView();
+  if(!leaves().some(n => n.o)) reframe();
 }
 let prev = performance.now();
 const ease = (c,t,dt,tau) => Math.abs(t-c) < 1e-5 ? t : c + (t-c)*(1 - Math.exp(-dt/tau));
+let slow = 0, wasMoving = false;
 function frame(t){
   const gone = (t-prev)/1000, dt = Math.min(0.05, gone) || 0.016; prev = t;
+  const hand = t - handAt < 160, orbit = !!drag && drag.kind === 'orbit';
+  const moving = hand || (orbit && drag.moved > 3) || Math.abs(A.scale/S.scale - 1) > 1e-3 || Math.abs(A.az - S.az) + Math.abs(A.el - S.el) > 1e-3;
+  /* three slow frames running, and it is drawn coarser till it stops */
+  slow = moving && wasMoving && gone > 0.026 ? slow + 1 : moving ? Math.max(0, slow - 0.25) : 0;
+  coarse = moving && (coarse || slow >= 3); wasMoving = moving;
   resize();
-  const tau = (drag && drag.kind === 'orbit') ? 0.05 : 0.17;
+  const tau = orbit ? 0.02 : 0.12, near = hand ? handTau : 0.05;
   A.az = ease(A.az, S.az, dt, tau); A.el = ease(A.el, S.el, dt, tau);
-  for(const k of ['scale','tx','ty','tz']) A[k] = ease(A[k], S[k], dt, 0.08);
+  for(const k of ['scale','tx','ty','tz']) A[k] = near ? ease(A[k], S[k], dt, near) : S[k];
   if(shutting) shut(Math.max(dt, gone));     // by the clock, however slow the frames
   try{ draw(); rulers(); overlay(); }
   catch(err){ if(!frame.cried){ frame.cried = true; console.error(err); say('Something went wrong drawing that frame'); } }
@@ -2032,6 +2112,8 @@ addEventListener('keydown', e => {
   if(e.code === 'Space' && tag !== 'button'){ spaceDown = true; viewEl.style.cursor = 'grab'; e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if(k === 'f'){ fitView(); say('Fit'); }
+  else if(k === '+' || k === '=') zoomAt(1/1.3, vw/2, vh/2);
+  else if(k === '-') zoomAt(1.3, vw/2, vh/2);
   else if(k === 'p') goPlan();
   else if(k === 'd'){ const h = sel(); if(h) setDrawer(!h.n.dr); }
   else if(k === 'v') splitSel('x');
@@ -2045,8 +2127,18 @@ let reflow = 0;
 addEventListener('resize', () => {
   buildOpts(); setHint();
   clearTimeout(reflow);
-  reflow = setTimeout(() => { resize(); if(!userFramed) fitView(); sync(); }, 140);
+  reflow = setTimeout(() => { resize(); sync(); }, 140);
 });
+/* the paper itself changing shape, for whatever reason: a window, a
+   panel, a phone on its side */
+new ResizeObserver(() => { resize(); if(!userFramed) fitView(); }).observe(viewEl);
+/* the zoom, for a hand with no wheel */
+const zb = $('zoom');
+zb.addEventListener('pointerdown', e => e.stopPropagation());
+zb.addEventListener('dblclick', e => e.stopPropagation());
+zb.children[0].onclick = () => zoomAt(1.3, vw/2, vh/2);
+zb.children[1].onclick = () => fitView();
+zb.children[2].onclick = () => zoomAt(1/1.3, vw/2, vh/2);
 
 /* ══════════════════════════════════════════════════════════════════
    14 · BOOT - on System_stock, as it stands in the file
