@@ -287,7 +287,8 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    round, flush with the front of the case as the design file has it,
    and a back to match it. The sides and the bottom join the two,
    dowelled like everything else. It runs back to a panel that closes
-   the case behind it, which a drawer always has.
+   the case behind it, which a drawer always has. None is made wider
+   than 48 in: a chamber that would need one is divided evenly.
 
    One scene unit is one inch, because the design files are in inches.
    ══════════════════════════════════════════════════════════════════ */
@@ -299,6 +300,7 @@ const LIP    = 1;              // what a finger gap takes off the top of a drawe
 const FILLET = 2;              // the corner pull: a radius on the top right of the front
 const BORE = 1, BOREUP = 1/2;  // the hole pull: across, and down from the top of the drawer
 const cornerR = (w, h) => Math.min(FILLET, w*0.45, h*0.45);   // less on a small front
+const DRMAX  = 48;             // the widest a drawer is made; past it, it is divided
 const BOTUP  = 3/8;            // the drawer's bottom sits this far up its sides
 const CWMIN = 4, CHMIN = 3;    // the smallest clear chamber
 const WMIN = 12, DMIN = 12, DMAX = 24, HMIN = 5;
@@ -609,8 +611,18 @@ function merge(a, b, dir){
   const count = n => n.kids ? n.kids.reduce((s,k) => s + count(k), 0) : 1;
   return count(a) >= count(b) ? a : b;
 }
-function removeEdge(){
-  const e = edge(); if(!e) return;
+/* Whether taking out what is picked would leave a drawer wider than one
+   is made. It is tried on the real thing and put back. */
+function tooWide(){
+  const was = JSON.stringify(S.tree), pick = S.sel, held = S.edge;
+  (edge() ? takeEdge : takeSel)(); build();
+  const over = leaves().some(n => n.dr && n.cw > DRMAX + 2*REVEAL + 1e-6);
+  S.tree = JSON.parse(was); S.sel = pick; S.edge = held; build();
+  return over;
+}
+const NOTWIDE = 'That would make a drawer wider than ' + DRMAX + ' in';
+function takeEdge(){
+  const e = edge();
   const { n, i } = e, word = edgeWord(n);
   hold(n);
   walk(n, k => { if(k !== n) hold(k); });
@@ -621,13 +633,19 @@ function removeEdge(){
   if(n.kids.length === 1) collapse(n);
   let q = one; while(q.kids) q = q.kids[0];
   S.sel = q.id; S.edge = null;
-  done(word[0].toUpperCase() + word.slice(1) + ' out' + (uneven ? ' - the two sides did not line up, so the busier layout stays' : ''));
+  return (word[0].toUpperCase() + word.slice(1) + ' out' + (uneven ? ' - the two sides did not line up, so the busier layout stays' : ''));
 }
 function removeSel(){
-  if(edge()){ removeEdge(); return; }
-  const h = sel(); if(!h) return;
-  const { p, i } = h;
-  if(!p){ say('The last chamber stays'); return; }
+  const h = sel();
+  if(!edge()){
+    if(!h) return;
+    if(!h.p){ say('The last chamber stays'); return; }
+  }
+  if(tooWide()){ say(NOTWIDE); return; }
+  done((edge() ? takeEdge : takeSel)());
+}
+function takeSel(){
+  const { p, i } = sel();
   hold(p);
   const j = i > 0 ? i-1 : 1;
   p.w[j] += p.w[i] + S.t;                // the neighbour takes the room, and the panel's
@@ -636,7 +654,7 @@ function removeSel(){
   if(p.kids.length === 1) collapse(p);
   let q = kept; while(q.kids) q = q.kids[0];
   S.sel = q.id;
-  done('Chamber out');
+  return 'Chamber out';
 }
 /* a split with one kid is not a split; and a kid that then runs the
    same way as what it landed in is poured into it */
@@ -696,7 +714,40 @@ function allDrawers(on){
   for(const n of leaves()){ n.dr = on; if(!on) n.o = 0; }
   done(on ? 'Drawers throughout' : 'No drawers');
 }
-function done(msg){ remake(); reframe(); snap(); sync(); if(msg) say(msg); }
+function done(msg){
+  remake(); reframe(); const cut = snap(); sync();
+  if(msg) say(msg + (cut ? ' - ' + WIDEST : ''));
+}
+const WIDEST = DRMAX + ' in is the widest a drawer goes, so it was divided';
+/* Divide any drawer too wide to make. While a hand is still on a size
+   the division is provisional: it comes out again if the room shrinks
+   back. settleWide() keeps it, as a divider like any other. */
+function divideWide(){
+  let again = false;
+  const all = []; walk(S.tree, (n,p,i) => all.push([n,p,i]));
+  const swap = (p, i, n) => { if(p) p.kids[i] = n; else S.tree = n; again = true; };
+  for(const [n,p,i] of all) if(!n.kids || n.auto){
+    const one = n.auto ? n.kids[0] : n, room = DRMAX + 2*REVEAL;
+    if(!one.dr) continue;
+    const k = Math.ceil((n.cw + S.t)/(room + S.t) - 1e-6);
+    if(k === (n.auto ? n.kids.length : 1)) continue;
+    if(k < 2){ swap(p, i, one); continue; }
+    const s = split('x', [one, ...Array.from({length:k-1}, () => leaf(true))]);
+    s.auto = true; for(const q of s.kids) q.o = one.o;
+    swap(p, i, s);
+  }
+  if(again) build();
+}
+function settleWide(){
+  const auto = []; walk(S.tree, n => { if(n.auto) auto.push(n); });
+  for(const n of auto){
+    const { p, i } = find(n.id);
+    hold(n); delete n.auto;
+    if(p && p.dir === 'x'){ hold(p); p.kids.splice(i, 1, ...n.kids); p.w.splice(i, 1, ...n.w); }
+  }
+  if(auto.length) remake();
+  return auto.length > 0;
+}
 
 /* ── the figures ──────────────────────────────────────────────────── */
 const DIMS = {
@@ -1148,7 +1199,7 @@ function bounds(){
   return { lo, hi };
 }
 let stale = true;                        // the mesh is behind the pieces
-function remake(){ build(); job = null; stale = true; dirty = true; }
+function remake(){ build(); divideWide(); job = null; stale = true; dirty = true; }
 function repose(){ offsets(); stale = true; dirty = true; }
 function upload(){
   stale = false;
@@ -1362,11 +1413,13 @@ const KEEP = ['W','D','H','foot','t','sheet','back','pull','col'];
 const pack = n => n.kids ? { id:n.id, dir:n.dir, w:n.w, kids:n.kids.map(pack) } : { id:n.id, dr:n.dr };
 const stateNow = () => JSON.stringify([KEEP.map(k => S[k]), pack(S.tree)]);
 function snap(){
-  const s = stateNow();
-  if(hi >= 0 && hist[hi] === s) return;
+  const cut = settleWide(), s = stateNow();
+  if(cut) say(WIDEST);
+  if(hi >= 0 && hist[hi] === s) return cut;
   hist = hist.slice(0, hi+1); hist.push(s);
   if(hist.length > 80) hist.shift();
   hi = hist.length-1;
+  return cut;
 }
 function restore(i){
   if(i < 0 || i >= hist.length) return;
@@ -1508,7 +1561,7 @@ function drop(){
       else if(g){ if(g.faceKey) goFace(g.faceKey); else goPlan(); }
       else { S.sel = 0; S.edge = null; shutting = new Set(leaves().map(n => n.id)); }   // off the object: let go, and shut the drawers
     }
-    else if(d.kind === 'dim' || d.kind === 'panel'){ snap(); reframe(); }
+    else if(d.kind === 'dim' || d.kind === 'panel'){ snap(); reframe(); sync(); }
   }
   setCursor(); sync();
 }
@@ -2007,7 +2060,8 @@ function syncPanel(){
   for(const b of [$('b-x'), $('b-z'), $('n-cw'), $('n-ch'), ...$('seg-dr').children]) b.disabled = !h;
   pick('dr', h ? h.n.dr : null);
   const eg = edge();
-  $('b-rm').disabled = !eg && (!h || !h.p);
+  const can = eg || (h && h.p), wide = can && !dragging && tooWide();
+  $('b-rm').disabled = !can || wide;
   $('b-rm').textContent = eg ? 'Remove ' + edgeWord(eg.n) : 'Remove chamber';
   const all = leaves(), dr = all.filter(n => n.dr).length;
   pick('all', dr === all.length ? true : dr === 0 ? false : null);
@@ -2026,8 +2080,9 @@ function syncPanel(){
     $('h-cell').innerHTML = n.dr
       ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
+    if(wide) $('h-cell').innerHTML += ' It stays: without it a drawer would be wider than ' + DRMAX + ' in.';
   }
-  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + '. Remove it and the chambers either side become one.'
+  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + (wide ? '. It stays: without it a drawer would be wider than ' + DRMAX + ' in.' : '. Remove it and the chambers either side become one.')
     : 'Nothing picked. Click a chamber, or a panel between two.';
   $('h-size').innerHTML = mm(S.W) + ' × ' + mm(S.D) + ' × ' + mm(S.H) + ' mm. The longest unsupported span is ' + inch(spans) + ' in' +
     (spans > 36 ? ' - long for ' + trim(S.t) + ' in sheet under a heavy load. Split it to stiffen it.' : '.');
