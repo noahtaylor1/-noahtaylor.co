@@ -291,7 +291,8 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    than 48 in: a chamber that would need one is divided evenly.
 
    THE DOOR is what a drawer becomes where the chamber is taller than it
-   is wide, or where one is asked for: the front alone, hung on its right edge, with the pull moved
+   is wide, or its front would be over 12 in tall, or where one is
+   asked for: the front alone, hung on its right edge, with the pull moved
    over to the left where the hand is. It hangs on concealed hinges for
    an inset door, bought and not drawn; what is drilled is the 35 mm cup
    in the door and the pair of holes for its plate in the panel beside.
@@ -303,10 +304,11 @@ const IN = 25.4;
 /* read off Storage Class.3dm and System_stock.3dm */
 const REVEAL = 1/16;           // round a drawer, on every side
 const LIP    = 1;              // what a finger gap takes off the top of a drawer
-const FILLET = 2;              // the corner pull: a radius on the top left of the front
+const FILLET = 2;              // the corner pull: a radius on the top right of a drawer, the top left of a door
 const BORE = 1, BOREUP = 1/2;  // the hole pull: across, and down from the top of the drawer
 const cornerR = (w, h) => Math.min(FILLET, w*0.45, h*0.45);   // less on a small front
 const DRMAX  = 48;             // the widest a drawer is made; past it, it is divided
+const DRTALL = 12;             // and the tallest; past it, it is a door
 const BOTUP  = 3/8;            // the drawer's bottom sits this far up its sides
 const CWMIN = 4, CHMIN = 3;    // the smallest clear chamber
 const WMIN = 12, DMIN = 12, DMAX = 24, HMIN = 5;
@@ -586,7 +588,7 @@ function build(){
        round, so there is somewhere for a hand to go */
     if(S.pull === 'corner'){
       const R = cornerR(a1-a0, z1-z0);
-      F.arc = [0, 0, 1, R];                                    // which end of x, y, z
+      F.arc = [1, 0, 1, R];                                    // which end of x, y, z
       for(const p of [K, s0, s1]) p.hi[2] = z1 - R;
     }
     if(S.pull === 'hole') F.bore = [(a0+a1)/2, 0, z1 - BOREUP - BORE/2];
@@ -602,9 +604,11 @@ function build(){
    forward, and Apart spreads the lot off its own centre so that every
    dowel comes clear of its hole */
 const runOf  = () => (S.D - S.t*3)*0.82;               // how far one comes out
-/* which kind of front a chamber takes: the one picked for it by hand,
-   or else a door if it is taller than it is wide */
-const doorish = n => n.as ? n.as === 'door' : n.ch > n.cw + 1e-6;
+/* which kind of front a chamber takes: a door if it is too tall for a
+   drawer, then the one picked for it by hand, or else a door if it is
+   taller than it is wide */
+const tooTall = n => n.ch - 2*REVEAL > DRTALL + 1e-6;
+const doorish = n => tooTall(n) ? true : n.as ? n.as === 'door' : n.ch > n.cw + 1e-6;
 const isDoor = n => !!n.dr && doorish(n);
 const pullOf = n => isDoor(n) ? 0 : (n.o || 0)*runOf();
 /* a door turns a quarter about the front of its right edge */
@@ -777,11 +781,12 @@ function setDrawer(on){
   const word = doorish(h.n) ? 'Door' : 'Drawer';
   done(word + (on ? ' in' : ' out'));
 }
-/* a front of a given kind, asked for: it stays that kind at any size */
+/* a front of a given kind, asked for: it stays that kind as it is
+   resized, short of a drawer grown too tall */
 function setFront(kind){
   const h = sel(); if(!h) return;
   h.n.dr = true; h.n.as = kind; h.n.o = 0;
-  done(kind === 'door' ? 'A door, whatever its size' : 'A drawer, whatever its size');
+  done(kind === 'door' ? 'A door, whatever its size' : 'A drawer, up to ' + DRTALL + ' in tall');
 }
 function allDrawers(on){
   for(const n of leaves()){ n.dr = on; if(!on) n.o = 0; }
@@ -2105,7 +2110,7 @@ function buildPanel(){
   seg(sg, 'all', 'Fronts', [['On', true, () => allDrawers(true)], ['Off', false, () => allDrawers(false)]]);
   const pull = (word, k, msg) => [word, k, () => { S.pull = k; done(msg); }];
   seg(sg, 'pull', 'Pull', [pull('Plain', 'plain', 'Plain fronts'), pull('Gap', 'gap', 'An inch off the top of every drawer, the left of every door'),
-                           pull('Corner', 'corner', 'A 2 in radius on the top left corner'),
+                           pull('Corner', 'corner', 'A 2 in radius: top right on a drawer, top left on a door'),
                            pull('Hole', 'hole', 'A 1 in hole half an inch in: from the top of a drawer, the left of a door')]);
   seg(sg, 'back', 'Back', [['All', true, () => { S.back = true; done('A back in every chamber'); }],
                            ['Fronts only', false, () => { S.back = false; done('Open chambers run right through'); }]]);
@@ -2183,12 +2188,14 @@ function syncPanel(){
     if(on){ const keep = nid; on = shape(p[5]()) === shape(S.tree); nid = keep; }
     press(b, on);
   });
+  if(h && tooTall(h.n)) $('seg-dr').children[0].disabled = true;
   if(h){
     const n = h.n, r = REVEAL*2, d = S.t;
     $('h-cell').innerHTML = n.dr
       ? isDoor(n) ? 'Behind the door: ' + inch(n.cw) + ' × ' + inch(S.D-2*d) + ' × ' + inch(n.ch) + ' in.'
       : 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
+    if(n.dr && tooTall(n)) $('h-cell').innerHTML += ' Over ' + DRTALL + ' in tall is always a door.';
     if(wide) $('h-cell').innerHTML += ' It stays: without it a front would be wider than ' + DRMAX + ' in.';
   }
   else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + (wide ? '. It stays: without it a front would be wider than ' + DRMAX + ' in.' : '. Remove it and the chambers either side become one.')
