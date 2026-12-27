@@ -348,20 +348,20 @@ const split = (dir, kids, w) => ({ id:nid++, dir, kids, w:w || kids.map(() => 1)
 const row = (n, dr) => n > 1 ? split('x', Array.from({length:n}, () => leaf(dr))) : leaf(dr);
 const col = (n, dr) => n > 1 ? split('z', Array.from({length:n}, () => leaf(dr))) : leaf(dr);
 
-/* The first four are the four objects in the two files. A 'z' split
+/* Low to tall. Stock and Wide are objects in the two files. A 'z' split
    counts from the bottom up. */
 const PRESETS = [
   ['Stock',    41.25, 18, 18, 5.25,  () => split('x', [leaf(), leaf()], [25.5, 13.5])],
-  ['Drawer',   12,    12, 12, 5.25,  () => leaf()],
-  ['Pair',     23.25, 12, 12, 5.25,  () => row(2)],
   ['Wide',     48,    24, 24, 11.25, () => leaf()],
-  ['Dresser',  60,    20, 36, 4,     () => split('z', [row(2), row(2), row(3)], [11, 9, 6])],
-  ['Bookcase', 36,    12, 84, 3,     () => split('z', [row(2), ...Array.from({length:5}, () => leaf(false))], [11, 11.8, 11.8, 11.8, 11.8, 11.8])],
+  ['Credenza', 72,    18, 30, 6,     () => split('x', [leaf(), leaf(), col(3), leaf(), leaf()], [13, 13, 15.5, 13, 13])],
   ['Media',    84,    18, 22, 6,     () => split('x', [col(2), leaf(false), col(2)], [20, 36, 20])],
+  ['Dresser',  60,    20, 36, 4,     () => split('z', [row(2), row(2), row(3)], [11.5, 10, 7.5])],
+  ['Wardrobe', 48,    23.5, 84, 3,   () => split('z', [row(2), row(2), leaf(false)], [10.5, 56, 11.5])],
+  ['Bookcase', 36,    12, 84, 3,     () => split('z', [row(2), ...Array.from({length:5}, () => leaf(false))], [11, 11.8, 11.8, 11.8, 11.8, 11.8])],
   ['Built-in', 96,    23.5, 95.5, 3.5, () => split('x', [
-      split('z', [leaf(), leaf(), leaf(), leaf(false), leaf(false)], [11, 9, 7, 28, 30]),
+      split('z', [leaf(), leaf(), leaf(), leaf(), leaf(false)], [11, 9, 7, 28, 30]),
       split('z', [row(2), split('x', [col(2,false), col(3,false)], [1,1]), leaf(false)], [11, 50, 24]),
-      split('z', [leaf(), leaf(), leaf(), leaf(false), leaf(false)], [11, 9, 7, 28, 30])
+      split('z', [leaf(), leaf(), leaf(), leaf(), leaf(false)], [11, 9, 7, 28, 30])
     ], [26, 38, 26])]
 ];
 
