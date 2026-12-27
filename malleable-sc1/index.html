@@ -294,7 +294,9 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    is wide, or its front would be over 12 in tall, or where one is
    asked for: the front alone, hung on its right edge, with the pull moved
    over to the left where the hand is. Two side by side are a pair: the
-   left one is hung on its left, and they open from the middle. It hangs on concealed hinges for
+   left one is hung on its left, and they open from the middle. Past 30
+   in wide or 60 in tall a door is too heavy to hang true, and the
+   chamber stands open until it is divided or made smaller. A door hangs on concealed hinges for
    an inset door, bought and not drawn; what is drilled is the 35 mm cup
    in the door and the pair of holes for its plate in the panel beside.
 
@@ -310,6 +312,7 @@ const BORE = 1, BOREUP = 1/2;  // the hole pull: across, and down from the top o
 const cornerR = (w, h) => Math.min(FILLET, w*0.45, h*0.45);   // less on a small front
 const DRMAX  = 48;             // the widest a drawer is made; past it, it is divided
 const DRTALL = 12;             // and the tallest; past it, it is a door
+const DOORW = 30, DOORH = 60;  // the biggest door; past either the chamber stands open
 const BOTUP  = 3/8;            // the drawer's bottom sits this far up its sides
 const CWMIN = 4, CHMIN = 3;    // the smallest clear chamber
 const WMIN = 12, DMIN = 12, DMAX = 24, HMIN = 5;
@@ -577,11 +580,11 @@ function build(){
     spans = Math.max(spans, cx1-cx0);
     /* a drawer always has the case closed behind it; an open chamber
        has a back if it is asked for */
-    if(n.dr || S.back){
+    if(fronted(n) || S.back){
       const p = add(parted('Back','back', 1, 0, [cx0,b-t,cz0], [cx1,b,cz1], { leaf:n.id }));
       for(const k of ['L','R','B','T']) join(bd[k], p);
     }
-    if(!n.dr) return;
+    if(!fronted(n)) return;
     const X = { leaf:n.id }, r = REVEAL, e = b - t - r;       // e: where the drawer stops
     if(isDoor(n)){
       const F = add(parted('Door','front', 1, 2, [cx0+r,f,cz0+r], [cx1-r,f+t,cz1-r], { ...X, door:true }));
@@ -627,8 +630,11 @@ const runOf  = () => (S.D - S.t*3)*0.82;               // how far one comes out
    taller than it is wide */
 const tooTall = n => n.ch - 2*REVEAL > DRTALL + 1e-6;
 const doorish = n => tooTall(n) ? true : n.as ? n.as === 'door' : n.ch > n.cw + 1e-6;
-const isDoor = n => !!n.dr && doorish(n);
-const pullOf = n => isDoor(n) ? 0 : (n.o || 0)*runOf();
+const tooBig = n => n.cw - 2*REVEAL > DOORW + 1e-6 || n.ch - 2*REVEAL > DOORH + 1e-6;
+/* whether a chamber has a front, as against whether one was asked for */
+const fronted = n => !!n.dr && !(doorish(n) && tooBig(n));
+const isDoor = n => fronted(n) && doorish(n);
+const pullOf = n => isDoor(n) || !fronted(n) ? 0 : (n.o || 0)*runOf();
 /* a door turns a quarter about the front of the edge it is hung on */
 const swingOf = (n, x, y) => { const w = isDoor(n) && (n.o || 0)*Math.PI/2*(n.left ? -1 : 1); return w ? { x, y, c:Math.cos(w), s:Math.sin(w) } : null; };
 const swung = (w, q) => { const x = q[0]-w.x, y = q[1]-w.y; return [w.x + w.c*x - w.s*y, w.y + w.s*x + w.c*y, q[2]]; };
@@ -704,11 +710,11 @@ function merge(a, b, dir){
 function tooWide(){
   const was = JSON.stringify(S.tree), pick = S.sel, held = S.edge;
   (edge() ? takeEdge : takeSel)(); build();
-  const over = leaves().some(n => n.dr && n.cw > DRMAX + 2*REVEAL + 1e-6);
+  const over = leaves().some(n => n.dr && !doorish(n) && n.cw > DRMAX + 2*REVEAL + 1e-6);
   S.tree = JSON.parse(was); S.sel = pick; S.edge = held; build();
   return over;
 }
-const NOTWIDE = 'That would make a front wider than ' + DRMAX + ' in';
+const NOTWIDE = 'That would make a drawer wider than ' + DRMAX + ' in';
 function takeEdge(){
   const e = edge();
   const { n, i } = e, word = edgeWord(n);
@@ -796,6 +802,7 @@ function setCell(ax, v){
 function setDrawer(on){
   const h = sel(); if(!h) return;
   h.n.dr = on; if(!on) h.n.o = 0;
+  if(on && !fronted(h.n)){ h.n.dr = true; done('Too big for a door - split it to close it'); return; }
   const word = doorish(h.n) ? 'Door' : 'Drawer';
   done(word + (on ? ' in' : ' out'));
 }
@@ -816,11 +823,11 @@ function done(msg){
 }
 /* how many of each, said */
 function tally(){
-  const all = leaves().filter(n => n.dr), d = all.filter(isDoor).length, w = all.length - d;
+  const all = leaves().filter(fronted), d = all.filter(isDoor).length, w = all.length - d;
   const say = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
   return w || !d ? say(w, 'drawer') + (d ? ', ' + say(d, 'door') : '') : say(d, 'door');
 }
-const WIDEST = DRMAX + ' in is the widest a drawer or door goes, so it was divided';
+const WIDEST = DRMAX + ' in is the widest a drawer goes, so it was divided';
 /* Divide any drawer too wide to make. While a hand is still on a size
    the division is provisional: it comes out again if the room shrinks
    back. settleWide() keeps it, as a divider like any other. */
@@ -831,7 +838,8 @@ function divideWide(){
   for(const [n,p,i] of all) if(!n.kids || n.auto){
     const one = n.auto ? n.kids[0] : n, room = DRMAX + 2*REVEAL;
     if(!one.dr) continue;
-    const k = Math.ceil((n.cw + S.t)/(room + S.t) - 1e-6);
+    /* a door is not divided: too big, it is left off */
+    const k = doorish({ ...one, cw:n.cw, ch:n.ch }) ? 1 : Math.ceil((n.cw + S.t)/(room + S.t) - 1e-6);
     if(k === (n.auto ? n.kids.length : 1)) continue;
     if(k < 2){ swap(p, i, one); continue; }
     const s = split('x', [one, ...Array.from({length:k-1}, () => ({ ...leaf(true), as:one.as }))]);
@@ -1458,7 +1466,7 @@ function cast(sx, sy){
     const t = (-S.D/2 - r.o[1])/r.d[1];
     if(!best || t < best.t - 1e-6){
       const x = r.o[0]+r.d[0]*t, z = r.o[2]+r.d[2]*t;
-      const c = cells.find(q => !q.n.dr && x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1);
+      const c = cells.find(q => !fronted(q.n) && x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1);
       if(c) return { cell:c.n, t };
     }
   }
@@ -1680,7 +1688,7 @@ function drop(){
       if(g && g.leaf){
         const now = performance.now();
         S.sel = g.leaf;
-        if(tap.id === g.leaf && now - tap.t < 380){ tap.id = 0; setDrawer(!find(g.leaf).n.dr); }
+        if(tap.id === g.leaf && now - tap.t < 380){ tap.id = 0; setDrawer(!fronted(find(g.leaf).n)); }
         else tap = { id:g.leaf, t:now };
       }
       else if(g && g.edge){ S.sel = 0; S.edge = g.edge; }
@@ -2189,7 +2197,7 @@ function syncPanel(){
   const h = sel();
   put('cw', h ? trim(h.n.cw) : ''); put('ch', h ? trim(h.n.ch) : '');
   for(const b of [$('b-x'), $('b-z'), $('n-cw'), $('n-ch'), ...$('seg-dr').children]) b.disabled = !h;
-  pick('dr', !h ? null : !h.n.dr ? 'open' : isDoor(h.n) ? 'door' : 'drawer');
+  pick('dr', !h ? null : !fronted(h.n) ? 'open' : isDoor(h.n) ? 'door' : 'drawer');
   const eg = edge();
   const can = eg || (h && h.p), wide = can && !dragging && tooWide();
   $('b-rm').disabled = !can || wide;
@@ -2207,16 +2215,19 @@ function syncPanel(){
     press(b, on);
   });
   if(h && tooTall(h.n)) $('seg-dr').children[0].disabled = true;
+  if(h && tooBig(h.n)) $('seg-dr').children[1].disabled = true;
   if(h){
     const n = h.n, r = REVEAL*2, d = S.t;
-    $('h-cell').innerHTML = n.dr
+    $('h-cell').innerHTML = fronted(n)
       ? isDoor(n) ? 'Behind the door: ' + inch(n.cw) + ' × ' + inch(S.D-2*d) + ' × ' + inch(n.ch) + ' in.'
       : 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
-    if(n.dr && tooTall(n)) $('h-cell').innerHTML += ' Over ' + DRTALL + ' in tall is always a door.';
-    if(wide) $('h-cell').innerHTML += ' It stays: without it a front would be wider than ' + DRMAX + ' in.';
+    if(tooBig(n) && (tooTall(n) || (n.dr && !fronted(n))))
+      $('h-cell').innerHTML += ' Too big for a door, which stops at ' + DOORW + ' in wide and ' + DOORH + ' in tall. Split it to close it.';
+    else if(n.dr && tooTall(n)) $('h-cell').innerHTML += ' Over ' + DRTALL + ' in tall is always a door.';
+    if(wide) $('h-cell').innerHTML += ' It stays: without it a drawer would be wider than ' + DRMAX + ' in.';
   }
-  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + (wide ? '. It stays: without it a front would be wider than ' + DRMAX + ' in.' : '. Remove it and the chambers either side become one.')
+  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + (wide ? '. It stays: without it a drawer would be wider than ' + DRMAX + ' in.' : '. Remove it and the chambers either side become one.')
     : 'Nothing picked. Click a chamber, or a panel between two.';
   $('h-size').innerHTML = mm(S.W) + ' × ' + mm(S.D) + ' × ' + mm(S.H) + ' mm. The longest unsupported span is ' + inch(spans) + ' in' +
     (spans > 36 ? ' - long for ' + trim(S.t) + ' in sheet under a heavy load. Split it to stiffen it.' : '.');
@@ -2305,7 +2316,7 @@ addEventListener('keydown', e => {
   else if(k === '+' || k === '=') zoomAt(1/1.3, vw/2, vh/2);
   else if(k === '-') zoomAt(1.3, vw/2, vh/2);
   else if(k === 'p') goPlan();
-  else if(k === 'd'){ const h = sel(); if(h) setDrawer(!h.n.dr); }
+  else if(k === 'd'){ const h = sel(); if(h) setDrawer(!fronted(h.n)); }
   else if(k === 'v') splitSel('x');
   else if(k === 'h') splitSel('z');
   else if(k === 'delete' || k === 'backspace'){ e.preventDefault(); removeSel(); }
