@@ -137,6 +137,8 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
 #ov .halo{fill:none;stroke:var(--paper);stroke-width:7;stroke-linejoin:round;opacity:.85}
 #ov .mark{fill:var(--ink);fill-opacity:.07;stroke:var(--ink);stroke-width:3;stroke-linejoin:round;
   animation:pulse 1.8s ease-in-out infinite}
+#ov .edge .mark{fill-opacity:.85;animation-name:pulse-edge}
+@keyframes pulse-edge{50%{fill-opacity:.35;stroke-width:4.4}}
 @keyframes pulse{50%{fill-opacity:.2;stroke-width:4.4}}
 .seg button:disabled{opacity:.35;pointer-events:none}
 .num:disabled{opacity:.35;cursor:default}
@@ -326,7 +328,7 @@ const PRESETS = [
   ['Pair',     23.25, 12, 12, 5.25,  () => row(2)],
   ['Wide',     48,    24, 24, 11.25, () => leaf()],
   ['Dresser',  60,    20, 36, 4,     () => split('z', [row(2), row(2), row(3)], [11, 9, 6])],
-  ['Bookcase', 36,    12, 84, 3,     () => split('z', [row(2), col(5, false)], [11, 62])],
+  ['Bookcase', 36,    12, 84, 3,     () => split('z', [row(2), ...Array.from({length:5}, () => leaf(false))], [11, 11.8, 11.8, 11.8, 11.8, 11.8])],
   ['Media',    84,    18, 22, 6,     () => split('x', [col(2), leaf(false), col(2)], [20, 36, 20])],
   ['Built-in', 96,    23.5, 95.5, 3.5, () => split('x', [
       split('z', [leaf(), leaf(), leaf(), leaf(false), leaf(false)], [11, 9, 7, 28, 30]),
@@ -338,7 +340,7 @@ const PRESETS = [
 const S = {
   W:41.25, D:18, H:18, foot:5.25, t:0.75,
   sheet:'4x8', back:true, pull:'plain',
-  tree:null, sel:0,
+  tree:null, sel:0, edge:null,       // a chamber in hand, or a panel between two
   apart:0,                       // the pieces drawn off one another
   face:null, plan:false, col:null,
   az:45*RAD, el:35.264*RAD, scale:60, tx:0, ty:0, tz:9
@@ -376,7 +378,7 @@ function say(t){
   const e = document.getElementById('st-msg');
   e.textContent = t; e.style.opacity = '1';
   clearTimeout(msgTimer);
-  msgTimer = setTimeout(() => { e.style.opacity = '0'; }, 3200);
+  msgTimer = setTimeout(() => { e.style.opacity = '0'; }, 4200);
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -570,7 +572,51 @@ function splitSel(dir){
   }
   done(dir === 'x' ? 'Split vertical' : 'Split horizontal');
 }
+/* the panel in hand; a chamber in hand always comes first */
+function edge(){
+  const h = !S.sel && S.edge && find(S.edge.node);
+  return h && h.n.kids && S.edge.i < h.n.kids.length-1 ? { n:h.n, i:S.edge.i } : null;
+}
+const edgeWord = n => n.dir === 'x' ? 'divider' : 'shelf';
+/* Two neighbours with the panel between them gone. Two plain chambers
+   are one; a plain one is taken over by whatever divides the other; two
+   divided the same way are joined level by level, so shelves run
+   through. Only where the two cannot be lined up does the busier win. */
+let uneven = false;                      // whether the last merge had to choose
+function merge(a, b, dir){
+  const size = n => dir === 'x' ? n.cw : n.ch, list = n => n.dir === dir ? n.kids : [n];
+  const la = list(a), lb = list(b);
+  if(la.length + lb.length > 2){
+    const p = la[la.length-1], q = lb[0], mid = merge(p, q, dir);
+    return split(dir, [...la.slice(0,-1), mid, ...lb.slice(1)],
+      [...la.slice(0,-1).map(size), size(p)+size(q)+S.t, ...lb.slice(1).map(size)]);
+  }
+  const big = size(a) >= size(b) ? a : b;
+  if(!a.kids && !b.kids) return big;
+  if(!a.kids) return b;
+  if(!b.kids) return a;
+  if(a.kids.length === b.kids.length)
+    return split(a.dir, a.kids.map((k,j) => merge(k, b.kids[j], dir)), big.size.slice());
+  uneven = true;
+  const count = n => n.kids ? n.kids.reduce((s,k) => s + count(k), 0) : 1;
+  return count(a) >= count(b) ? a : b;
+}
+function removeEdge(){
+  const e = edge(); if(!e) return;
+  const { n, i } = e, word = edgeWord(n);
+  hold(n);
+  walk(n, k => { if(k !== n) hold(k); });
+  uneven = false;
+  const one = merge(n.kids[i], n.kids[i+1], n.dir);
+  n.w.splice(i, 2, n.w[i] + n.w[i+1] + S.t);
+  n.kids.splice(i, 2, one);
+  if(n.kids.length === 1) collapse(n);
+  let q = one; while(q.kids) q = q.kids[0];
+  S.sel = q.id; S.edge = null;
+  done(word[0].toUpperCase() + word.slice(1) + ' out' + (uneven ? ' - the two sides did not line up, so the busier layout stays' : ''));
+}
 function removeSel(){
+  if(edge()){ removeEdge(); return; }
   const h = sel(); if(!h) return;
   const { p, i } = h;
   if(!p){ say('The last chamber stays'); return; }
@@ -1308,13 +1354,20 @@ let shutting = null;                     // the drawers on their way in, by cham
 let drag = null, dragging = false, spaceDown = false, tap = { id:0, t:0 };
 const headOn = ax => { const b = basis(); return Math.abs(b.fwd[ax]) >= 0.9; };
 function grabAt(sx, sy){
-  const h = cast(sx, sy);
+  let h = cast(sx, sy);
   if(!h) return null;
+  /* a panel seen edge on is a thin thing to hit, so it is given a few
+     pixels either side */
+  if(h.cell || h.p.leaf) for(const [x,y] of [[-4,0],[4,0],[0,-4],[0,4]]){
+    const k = cast(sx+x, sy+y);
+    if(k && k.p && k.p.role === 'div' && k.ax === 1){ h = k; break; }
+  }
   if(h.cell) return { leaf:h.cell.id };
   const p = h.p, faceKey = h.ax === 0 ? (h.s > 0 ? 'R' : 'L') : h.ax === 1 ? (h.s > 0 ? 'B' : 'F') : null;
   const g = { faceKey, leaf:p.leaf, part:p };
   const pull = (kind, ax, s, x) => headOn(ax) ? g
     : Object.assign(g, { pull:true, kind, axis:[0,1,2].map(k => k === ax ? s : 0) }, x);
+  if(p.role === 'div') g.edge = { node:p.node, i:p.i };
   if(S.apart > 0.01) return g;
   if(p.leaf) return p.role === 'back' ? g : pull('open', 1, -1);
   if(p.role === 'div') return pull('panel', p.n, 1, { node:p.node, i:p.i });
@@ -1383,8 +1436,9 @@ function drop(){
         if(tap.id === g.leaf && now - tap.t < 380){ tap.id = 0; setDrawer(!find(g.leaf).n.dr); }
         else tap = { id:g.leaf, t:now };
       }
+      else if(g && g.edge){ S.sel = 0; S.edge = g.edge; }
       else if(g){ if(g.faceKey) goFace(g.faceKey); else goPlan(); }
-      else { S.sel = 0; shutting = new Set(leaves().map(n => n.id)); }   // off the object: let go, and shut the drawers
+      else { S.sel = 0; S.edge = null; shutting = new Set(leaves().map(n => n.id)); }   // off the object: let go, and shut the drawers
     }
     else if(d.kind === 'dim' || d.kind === 'panel') snap();
   }
@@ -1411,13 +1465,17 @@ ovEl.innerHTML = '<g visibility="hidden"><polygon class="halo"/><polygon class="
 const markEl = ovEl.firstChild;
 let marked = '';
 function overlay(){
-  let pts = '';
-  const c = cells.find(q => q.n.id === S.sel);
-  if(c && S.apart < 0.01 && basis().fwd[1] > 0.02){
-    const y = -S.D/2 - (c.n.dr ? pullOf(c.n) : 0);
-    pts = [[c.x0,c.z0],[c.x1,c.z0],[c.x1,c.z1],[c.x0,c.z1]]
-      .map(a => project([a[0],y,a[1]]).map(v => v.toFixed(1)).join(',')).join(' ');
+  let q = null;
+  const c = cells.find(k => k.n.id === S.sel), e = edge(), way = basis().fwd[1];
+  if(S.apart > 0.01 || Math.abs(way) < 0.02) q = null;
+  else if(c && way > 0) q = [c.x0, c.x1, c.z0, c.z1, -S.D/2 - (c.n.dr ? pullOf(c.n) : 0)];
+  else if(e){                              // a panel, by whichever end of it faces us
+    const p = parts.find(k => k.role === 'div' && k.node === e.n.id && k.i === e.i);
+    q = [p.lo[0], p.hi[0], p.lo[2], p.hi[2], way > 0 ? -S.D/2 : S.D/2];
   }
+  const pts = q ? [[q[0],q[2]],[q[1],q[2]],[q[1],q[3]],[q[0],q[3]]]
+    .map(a => project([a[0],q[4],a[1]]).map(v => v.toFixed(1)).join(',')).join(' ') : '';
+  markEl.classList.toggle('edge', !c);
   if(pts === marked) return;
   marked = pts;
   /* moved, never redrawn, so the pulse keeps its beat while it turns */
@@ -1800,7 +1858,7 @@ function buildPanel(){
   cutBtn('b-z', 'Split horizontal', 'M1.5 8h13', () => splitSel('z'), 'A level shelf: two chambers one over the other (H)');
   sc.appendChild(g1);
   const g3 = el('div','grid2'); g3.style.margin = '0 0 7px';
-  button(g3, 'Remove chamber', removeSel, 'Give its room to its neighbour (Delete)').id = 'b-rm';
+  button(g3, 'Remove chamber', removeSel, 'Take out what is picked (Delete)').id = 'b-rm';
   sc.appendChild(g3);
   figure(sc, 'cw', 'Clear width', 'in', () => sel() ? sel().n.cw : 0, v => setCell('x', v), 0.0625);
   figure(sc, 'ch', 'Clear height', 'in', () => sel() ? sel().n.ch : 0, v => setCell('z', v), 0.0625);
@@ -1874,7 +1932,9 @@ function syncPanel(){
   put('cw', h ? trim(h.n.cw) : ''); put('ch', h ? trim(h.n.ch) : '');
   for(const b of [$('b-x'), $('b-z'), $('n-cw'), $('n-ch'), ...$('seg-dr').children]) b.disabled = !h;
   pick('dr', h ? h.n.dr : null);
-  $('b-rm').disabled = !h || !h.p;
+  const eg = edge();
+  $('b-rm').disabled = !eg && (!h || !h.p);
+  $('b-rm').textContent = eg ? 'Remove ' + edgeWord(eg.n) : 'Remove chamber';
   const all = leaves(), dr = all.filter(n => n.dr).length;
   pick('all', dr === all.length ? true : dr === 0 ? false : null);
   pick('pull', S.pull); pick('back', S.back); pick('sheet', S.sheet);
@@ -1893,7 +1953,8 @@ function syncPanel(){
       ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
   }
-  else $('h-cell').textContent = 'Nothing picked. Click a chamber.';
+  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + '. Remove it and the chambers either side become one.'
+    : 'Nothing picked. Click a chamber, or a panel between two.';
   $('h-size').innerHTML = mm(S.W) + ' × ' + mm(S.D) + ' × ' + mm(S.H) + ' mm. The longest unsupported span is ' + inch(spans) + ' in' +
     (spans > 36 ? ' - long for ' + trim(S.t) + ' in sheet under a heavy load. Split it to stiffen it.' : '.');
   [...$('swatches').children].forEach(b => press(b, FIN[+b.dataset.i].hex === S.col));
@@ -1917,8 +1978,8 @@ function syncPanel(){
    ══════════════════════════════════════════════════════════════════ */
 function setHint(){
   $('hint').textContent = glErr ? 'The view could not be built here: ' + glErr
-    : innerWidth <= 880 ? 'Tap a chamber to pick it, off it to let go — pull a drawer to open it — drag to turn.'
-    : 'Click a chamber to pick it, off the object to let go and shut the drawers, twice to put a drawer in or take it out. Pull a drawer to open it, a panel to move it, a side or the top to resize. Drag off it to turn.';
+    : innerWidth <= 880 ? 'Tap a chamber or panel to pick it, off it to let go — pull a drawer to open it — drag to turn.'
+    : 'Click a chamber or a panel inside to pick it, off the object to let go and shut the drawers, twice to put a drawer in or take it out. Pull a drawer to open it, a panel to move it, a side or the top to resize. Drag off it to turn.';
 }
 function sync(){
   syncOpts();
