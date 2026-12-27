@@ -286,6 +286,9 @@ const IN = 25.4;
 /* read off Storage Class.3dm and System_stock.3dm */
 const REVEAL = 1/16;           // round a drawer, on every side
 const LIP    = 1;              // what a finger gap takes off the top of a drawer
+const FILLET = 2;              // the corner pull: a radius on the top right of the front
+const BORE = 1, BOREUP = 1/2;  // the hole pull: across, and down from the top of the drawer
+const cornerR = (w, h) => Math.min(FILLET, w*0.45, h*0.45);   // less on a small front
 const BOTUP  = 3/8;            // the drawer's bottom sits this far up its sides
 const CWMIN = 4, CHMIN = 3;    // the smallest clear chamber
 const WMIN = 12, DMIN = 12, DMAX = 24, HMIN = 5;
@@ -334,7 +337,7 @@ const PRESETS = [
 
 const S = {
   W:41.25, D:18, H:18, foot:5.25, t:0.75,
-  sheet:'4x8', back:true, lip:false,
+  sheet:'4x8', back:true, pull:'plain',
   tree:null, sel:0,
   apart:0,                       // the pieces drawn off one another
   face:null, plan:false, col:null,
@@ -505,12 +508,20 @@ function build(){
     }
     if(!n.dr) return;
     const X = { leaf:n.id }, r = REVEAL, e = b - t - r;       // e: where the drawer stops
-    const a0 = cx0+r, a1 = cx1-r, z0 = cz0+r, z1 = cz1-r - (S.lip ? LIP : 0);
+    const a0 = cx0+r, a1 = cx1-r, z0 = cz0+r, z1 = cz1-r - (S.pull === 'gap' ? LIP : 0);
     const F  = add(parted('Drawer front','front', 1, 0, [a0,f,z0],   [a1,f+t,z1], X));
     const K  = add(parted('Drawer back', 'dback', 1, 0, [a0,e-t,z0], [a1,e,z1], X));
     const s0 = add(parted('Drawer side', 'dside', 0, 1, [a0,f+t,z0],   [a0+t,e-t,z1], X));
     const s1 = add(parted('Drawer side', 'dside', 0, 1, [a1-t,f+t,z0], [a1,e-t,z1], X));
     const bt = add(parted('Drawer bottom','dbot', 2, 0, [a0+t, f+t, z0+BOTUP], [a1-t, e-t, z0+BOTUP+t], X));
+    /* behind the corner pull the box stops under the curve, level all
+       round, so there is somewhere for a hand to go */
+    if(S.pull === 'corner'){
+      const R = cornerR(a1-a0, z1-z0);
+      F.arc = [1, 0, 1, R];                                    // which end of x, y, z
+      for(const p of [K, s0, s1]) p.hi[2] = z1 - R;
+    }
+    if(S.pull === 'hole') F.bore = [(a0+a1)/2, 0, z1 - BOREUP - BORE/2];
     for(const p of [s0,s1]){ join(F,p); join(K,p); }
     for(const p of [F,K,s0,s1]) join(p, bt);
   };
@@ -687,15 +698,31 @@ function flat(p){
     holes = holes.map(h => ({ u:U-h.u, v:h.v, side:'A' }));
     ends  = ends.map(h => ({ u:U-h.u, v:h.v, du:-h.du, dv:h.dv }));
   }
+  const back = p.holes.length && p.holes.every(h => h.s !== right);
+  const arc  = p.arc && { u:back ? 1-p.arc[g] : p.arc[g], v:p.arc[o], R:p.arc[3] };
+  const bu   = p.bore && p.bore[g]-p.lo[g];
+  const bore = p.bore && { u:back ? U-bu : bu, v:p.bore[o]-p.lo[o] };
   const by = (a,b) => (a.side||'') < (b.side||'') ? -1 : (a.side||'') > (b.side||'') ? 1
     : Math.abs(a.u-b.u) > 1e-6 ? a.u-b.u : a.v-b.v;
   holes.sort(by); ends.sort(by);
-  return { p, name:p.name, U, V, holes, ends, two:holes.some(h => h.side === 'B') };
+  return { p, name:p.name, U, V, holes, ends, arc, bore, two:holes.some(h => h.side === 'B') };
 }
 /* a quarter turn, which is not a flip: the drilled side stays up */
 const turn = q => ({ ...q, U:q.V, V:q.U, turned:true,
+  arc:q.arc && { u:1-q.arc.v, v:q.arc.u, R:q.arc.R }, bore:q.bore && { u:q.V-q.bore.v, v:q.bore.u },
   holes:q.holes.map(h => ({ ...h, u:q.V-h.v, v:h.u })),
   ends:q.ends.map(h => ({ u:q.V-h.v, v:h.u, du:-h.dv, dv:h.du })) });
+/* the outline, anticlockwise; a point marked round runs to the next on a
+   quarter circle */
+function outline(q){
+  const o = [];
+  for(const [u,v,iu,iv,ou,ov] of [[0,0,0,1,1,0],[1,0,-1,0,0,1],[1,1,0,-1,-1,0],[0,1,1,0,0,-1]]){
+    const x = u*q.U, y = v*q.V, a = q.arc;
+    if(a && a.u === u && a.v === v) o.push([x+iu*a.R, y+iv*a.R, true], [x+ou*a.R, y+ov*a.R]);
+    else o.push([x, y]);
+  }
+  return o;
+}
 function cutlist(){
   const groups = new Map(), out = [], big = [];
   const Lx = longest(), Wx = stock().W - EDGE*2, ok = q => q.U <= Lx+1e-6 && q.V <= Wx+1e-6;
@@ -703,7 +730,7 @@ function cutlist(){
   for(const p of parts){
     let q = flat(p);
     if(!ok(q)){ const w = turn(q); if(ok(w)) q = w; else q.big = true; }
-    const key = [q.name, r(q.U), r(q.V), ...q.holes.map(h => h.side+r(h.u)+r(h.v)),
+    const key = [q.name, r(q.U), r(q.V), q.arc ? [q.arc.u, q.arc.v, r(q.arc.R)] : '', q.bore ? [r(q.bore.u), r(q.bore.v)] : '', ...q.holes.map(h => h.side+r(h.u)+r(h.v)),
       ...q.ends.map(h => 'E'+r(h.u)+r(h.v))].join('|');
     let g = groups.get(key);
     if(!g){ g = { no:groups.size+1, name:q.name, U:q.U, V:q.V, qty:0, big:!!q.big, two:q.two }; groups.set(key, g); }
@@ -755,7 +782,7 @@ function cutJob(){
 function dxf(){
   const J = cutJob(), sh = stock(), deep = v => '_' + dowMM() + 'MM_D' + v.toFixed(3).replace('.', '_');
   const LA = 'DRILL_A' + deep(faceDeep()), LB = 'DRILL_B' + deep(faceDeep()), LE = 'EDGE_BORE' + deep(edgeDeep());
-  const LAY = [['SHEET',8],['CUT',1],[LA,5],[LB,3],[LE,6],['LABEL',7]];
+  const LAY = [['SHEET',8],['CUT',1],['CUT_INSIDE',2],[LA,5],[LB,3],[LE,6],['LABEL',7]];
   const o = [];
   const w = (...a) => { for(let i=0;i<a.length;i+=2) o.push(String(a[i]), String(a[i+1])); };
   const n = v => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6);
@@ -764,7 +791,12 @@ function dxf(){
     for(const [x,y] of [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]) w(0,'VERTEX', 8,lay, 10,n(x), 20,n(y), 30,'0.0');
     w(0,'SEQEND', 8,lay);
   };
-  const hole = (lay, x, y) => w(0,'CIRCLE', 8,lay, 10,n(x), 20,n(y), 30,'0.0', 40,n(dowD()/2));
+  const shape = (lay, q, X, Y) => {
+    w(0,'POLYLINE', 8,lay, 66,1, 10,'0.0', 20,'0.0', 30,'0.0', 70,1);
+    for(const [x,y,round] of outline(q)) w(0,'VERTEX', 8,lay, 10,n(X+x), 20,n(Y+y), 30,'0.0', 42,n(round ? Math.tan(Math.PI/8) : 0));
+    w(0,'SEQEND', 8,lay);
+  };
+  const hole = (lay, x, y, d) => w(0,'CIRCLE', 8,lay, 10,n(x), 20,n(y), 30,'0.0', 40,n((d || dowD())/2));
   const line = (lay, x0, y0, x1, y1) => w(0,'LINE', 8,lay, 10,n(x0), 20,n(y0), 30,'0.0', 11,n(x1), 21,n(y1), 31,'0.0');
   const text = (x, y, h, t) => w(0,'TEXT', 8,'LABEL', 10,n(x), 20,n(y), 30,'0.0', 40,n(h), 1,t);
   w(0,'SECTION', 2,'HEADER', 9,'$ACADVER', 1,'AC1009', 9,'$INSUNITS', 70,1, 9,'$MEASUREMENT', 70,0, 0,'ENDSEC');
@@ -779,7 +811,8 @@ function dxf(){
     rect('SHEET', X, 0, X+sh.L, sh.W);
     text(X, -3, 1.5, 'SHEET ' + (i+1) + ' OF ' + J.sheets.length + ' - FACE A' + (back ? ' - SECOND, AFTER THE FLIP' : ''));
     for(const { q, x, y } of s.put){
-      rect('CUT', X+x, y, X+x+q.U, y+q.V);
+      shape('CUT', q, X+x, y);
+      if(q.bore) hole('CUT_INSIDE', X+x+q.bore.u, y+q.bore.v, BORE);
       text(X+x+0.4, y+0.4, Math.min(0.6, q.V*0.3), q.no + ' ' + q.name.toUpperCase());
       for(const h of q.holes) if(h.side === 'A') hole(LA, X+x+h.u, y+h.v);
       /* bored into the end of the piece, so not a cut for the router: a
@@ -875,10 +908,10 @@ vec3 finish(vec4 m, float f, float b){
 }
 void main(){
   if(uMode == 2){
-    /* a line is ink on a raw piece; on a dark pigment ink would vanish,
-       so there it is the edge catching the light */
+    /* a line is ink on a raw piece and the pigment's own shadow on a
+       finished one, deeper the darker the pigment, so it always reads dark */
     float l = dot(uMat.rgb, vec3(0.3,0.6,0.1));
-    vec3 pig = l < 0.22 ? mix(uMat.rgb, uPaper, 0.38) : uMat.rgb*0.35;
+    vec3 pig = uMat.rgb*mix(0.10, 0.35, smoothstep(0.10, 0.35, l));
     outColor = vec4(mix(mix(uPaper, uInk, 0.80), pig, uMat.a), 1.0);
     return;
   }
@@ -971,16 +1004,18 @@ try { initGL(); } catch(e){
    when the pieces are apart, because together there is nothing of them
    to see. */
 function plate(p, tri, lin, open){
+  const cut = p.arc || p.bore;
   const lo = p.lo.map((v,k) => v+p.off[k]), hi = p.hi.map((v,k) => v+p.off[k]), n = p.n;
   const vert = (q, m, ply, kind) => tri.push(q[0],q[1],q[2], m[0],m[1],m[2], ply, kind);
-  for(let a=0;a<3;a++) for(const s of [0,1]){
+  if(cut) shaped(p, lo, hi, vert, tri, lin);
+  else for(let a=0;a<3;a++) for(const s of [0,1]){
     const b = (a+1)%3, c = (a+2)%3, m = [0,0,0]; m[a] = s ? 1 : -1;
     const at = (i,j) => { const q = [0,0,0]; q[a] = s ? hi[a] : lo[a]; q[b] = i ? hi[b] : lo[b]; q[c] = j ? hi[c] : lo[c]; return q; };
     const ply = (i,j) => a === n ? -1 : b === n ? i : j;
     for(const [i,j] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) vert(at(i,j), m, ply(i,j), 0);
   }
   const line = (u,v) => { for(const q of [u,v]) lin.push(q[0],q[1],q[2], 0,0,1, -1,0); };
-  for(let a=0;a<3;a++) for(const i of [0,1]) for(const j of [0,1]){
+  if(!cut) for(let a=0;a<3;a++) for(const i of [0,1]) for(const j of [0,1]){
     const b = (a+1)%3, c = (a+2)%3, u = [0,0,0]; u[b] = i ? hi[b] : lo[b]; u[c] = j ? hi[c] : lo[c];
     const v = u.slice(); u[a] = lo[a]; v[a] = hi[a]; line(u, v);
   }
@@ -1005,6 +1040,50 @@ function plate(p, tri, lin, open){
       line(b[i], b[j]);
     }
   }
+}
+/* the same, for a front with a pull in it: one corner on a radius, or a hole clean through */
+function shaped(p, lo, hi, vert, tri, lin){
+  const n = p.n, b = (n+1)%3, c = (n+2)%3, rim = [], ring = [];
+  const pt = (q, z) => { const v = [0,0,0]; v[b] = q[0]; v[c] = q[1]; v[n] = z; return v; };
+  const nor = (x, y) => { const v = [0,0,0]; v[b] = x; v[c] = y; return v; };
+  for(const [i,j,q0] of [[0,0,2],[1,0,3],[1,1,0],[0,1,1]]){
+    const x = i ? hi[b] : lo[b], y = j ? hi[c] : lo[c];
+    if(p.arc && p.arc[b] === i && p.arc[c] === j){
+      const R = p.arc[3], cx = x + (i ? -R : R), cy = y + (j ? -R : R);
+      for(let k=0;k<=12;k++){ const w = (q0 + k/12)*Math.PI/2; rim.push([cx+R*Math.cos(w), cy+R*Math.sin(w), k < 12 ? [cx,cy] : 0, true]); }
+    } else rim.push([x, y, 0, false]);
+  }
+  const wall = (u, v, nu, nv) => {
+    const A = pt(u,lo[n]), B = pt(v,lo[n]), C = pt(v,hi[n]), D = pt(u,hi[n]);
+    for(const [q,m,f] of [[A,nu,0],[B,nv,0],[C,nv,1],[A,nu,0],[C,nv,1],[D,nu,1]]) vert(q, m, f, 0);
+  };
+  const line = (u, v) => { for(const q of [u,v]) lin.push(q[0],q[1],q[2], 0,0,1, -1,0); };
+  const loop = (r) => r.forEach((u,i) => { const v = r[(i+1)%r.length]; for(const z of [lo[n],hi[n]]) line(pt(u,z), pt(v,z)); });
+  rim.forEach((u, i) => {
+    const v = rim[(i+1)%rim.length], L = Math.hypot(v[0]-u[0], v[1]-u[1]) || 1;
+    const f = nor((v[1]-u[1])/L, (u[0]-v[0])/L), o = u[2];
+    const at = q => { const l = Math.hypot(q[0]-o[0], q[1]-o[1]); return nor((q[0]-o[0])/l, (q[1]-o[1])/l); };
+    wall(u, v, o ? at(u) : f, o ? at(v) : f);
+    if(!u[3]) line(pt(u,lo[n]), pt(u,hi[n]));
+  });
+  loop(rim);
+  const faces = (q3) => { for(const [z,s] of [[lo[n],-1],[hi[n],1]]){ const m = [0,0,0]; m[n] = s; for(const q of q3) vert(pt(q,z), m, -1, 0); } };
+  if(!p.bore){ for(let i=1;i<rim.length-1;i++) faces([rim[0], rim[i], rim[i+1]]); return; }
+  /* rays from the middle of the hole out to the edge, one through each corner */
+  const cx = p.bore[b]+p.off[b], cy = p.bore[c]+p.off[c], R = BORE/2, out = [];
+  const ang = rim.map(q => Math.atan2(q[1]-cy, q[0]-cx));
+  for(let k=0;k<40;k++) ang.push(-Math.PI + (k+0.5)/40*2*Math.PI);
+  for(const w of ang.sort((x,y) => x-y)){
+    const x = Math.cos(w), y = Math.sin(w);
+    const t = Math.min(x > 1e-9 ? (hi[b]-cx)/x : x < -1e-9 ? (lo[b]-cx)/x : 1e9, y > 1e-9 ? (hi[c]-cy)/y : y < -1e-9 ? (lo[c]-cy)/y : 1e9);
+    ring.push([cx+R*x, cy+R*y, x, y]); out.push([cx+t*x, cy+t*y]);
+  }
+  ring.forEach((u, i) => {
+    const j = (i+1)%ring.length, v = ring[j];
+    faces([u, out[i], out[j]]); faces([u, out[j], v]);
+    wall(u, v, nor(-u[2],-u[3]), nor(-v[2],-v[3]));
+  });
+  loop(ring);
 }
 /* everything the drawing stands in, drawers out and pieces apart */
 function bounds(){
@@ -1196,7 +1275,7 @@ function goIso(){ S.face = null; S.plan = false; turnTo(45*RAD, 35.264*RAD); }
    7 · HISTORY
    ══════════════════════════════════════════════════════════════════ */
 let hist = [], hi = -1;
-const KEEP = ['W','D','H','foot','t','sheet','back','lip','col'];
+const KEEP = ['W','D','H','foot','t','sheet','back','pull','col'];
 const pack = n => n.kids ? { id:n.id, dir:n.dir, w:n.w, kids:n.kids.map(pack) } : { id:n.id, dr:n.dr };
 const stateNow = () => JSON.stringify([KEEP.map(k => S[k]), pack(S.tree)]);
 function snap(){
@@ -1505,6 +1584,8 @@ function saveDXF(){
 }
 /* The sheet: the photograph, the figures, the front elevation, the list
    of pieces and every sheet of stock with the pieces laid out on it. */
+const trace = (q, px, py, k) => outline(q).map((a, i, all) => (i ? (all[i-1][2]
+  ? 'A' + (q.arc.R*k).toFixed(2) + ' ' + (q.arc.R*k).toFixed(2) + ' 0 0 0 ' : 'L') : 'M') + px(a[0]) + ' ' + py(a[1])).join('') + 'Z';
 function sheetSVG(){
   const pal = sheetPal(S.col), J = cutJob(), sh = stock();
   const W = 2200, M = 110, GP = 84, cw = (W - M*2 - GP)/2;
@@ -1562,7 +1643,11 @@ function sheetSVG(){
   for(const p of parts) if(p.role === 'back') s += face(p.lo, p.hi, pal.end);
   for(const p of parts) if(['side','leg'].includes(p.role)) s += face(p.lo, p.hi, pal.side);
   for(const p of parts) if(['top','bottom','div'].includes(p.role)) s += face(p.lo, p.hi, pal.side);
-  for(const p of parts) if(p.role === 'front') s += face(p.lo, p.hi, pal.part);
+  for(const p of parts) if(p.role === 'front'){
+    const q = { U:p.hi[0]-p.lo[0], V:p.hi[2]-p.lo[2], arc:p.arc && { u:1, v:1, R:p.arc[3] } };
+    s += '<path d="' + trace(q, u => ex(p.lo[0]+u).toFixed(2), v => ez(p.lo[2]+v).toFixed(2), k) + '" fill="' + pal.part + '" stroke="' + pal.line + '" stroke-width="1.4"/>';
+    if(p.bore) s += '<circle cx="' + ex(p.bore[0]).toFixed(2) + '" cy="' + ez(p.bore[2]).toFixed(2) + '" r="' + (BORE/2*k).toFixed(2) + '" fill="' + pal.bg + '" stroke="' + pal.line + '" stroke-width="1.4"/>';
+  }
   const bare = S.col ? (sheetPal(S.col).line) : '#121214';
   for(const c of cells){
     const w = (c.x1-c.x0)*k, h = (c.z1-c.z0)*k, t = inch(c.x1-c.x0) + ' × ' + inch(c.z1-c.z0);
@@ -1594,7 +1679,9 @@ function sheetSVG(){
     const X = M + (i%cols)*(cw+GP), Y = rowC + Math.floor(i/cols)*nh;
     s += rect(X, Y, sh.L*nk, sh.W*nk, 'fill="' + pal.pool + '" stroke="' + pal.faint + '" stroke-width="1"');
     for(const { q, x, y } of st.put){
-      s += rect(X+x*nk, Y+(sh.W-y-q.V)*nk, q.U*nk, q.V*nk, 'fill="' + pal.part + '" stroke="' + pal.line + '" stroke-width="1.2"');
+      const px = u => (X+(x+u)*nk).toFixed(2), py = v => (Y+(sh.W-y-v)*nk).toFixed(2);
+      s += '<path d="' + trace(q, px, py, nk) + '" fill="' + pal.part + '" stroke="' + pal.line + '" stroke-width="1.2"/>';
+      if(q.bore) s += '<circle cx="' + px(q.bore.u) + '" cy="' + py(q.bore.v) + '" r="' + (BORE/2*nk).toFixed(2) + '" fill="' + pal.pool + '" stroke="' + pal.line + '" stroke-width="1.2"/>';
       const e = edgeDeep(), R = Math.max(dowD()/2*nk, 1.6);
       for(const h of q.holes) s += '<circle cx="' + (X+(x+h.u)*nk).toFixed(2) + '" cy="' + (Y+(sh.W-y-h.v)*nk).toFixed(2) + '" r="' + R.toFixed(2) +
         '" fill="' + (h.side === 'A' ? bare : 'none') + '" stroke="' + bare + '" stroke-width="0.9"/>';
@@ -1723,8 +1810,10 @@ function buildPanel(){
   figure(sg, 'gx', 'Even grid, across', '', () => (gridNow() || [1,1])[0], v => setGrid(v, (gridNow() || [1,1])[1]));
   figure(sg, 'gz', 'Even grid, up', '', () => (gridNow() || [1,1])[1], v => setGrid((gridNow() || [1,1])[0], v));
   seg(sg, 'all', 'Drawers', [['On', true, () => allDrawers(true)], ['Off', false, () => allDrawers(false)]]);
-  seg(sg, 'lip', 'Pull', [['Plain', false, () => { S.lip = false; done('Plain fronts'); }],
-                          ['Finger gap', true, () => { S.lip = true; done('An inch off the top of every drawer'); }]]);
+  const pull = (word, k, msg) => [word, k, () => { S.pull = k; done(msg); }];
+  seg(sg, 'pull', 'Pull', [pull('Plain', 'plain', 'Plain fronts'), pull('Gap', 'gap', 'An inch off the top of every drawer'),
+                           pull('Corner', 'corner', 'A 2 in radius on the top right corner'),
+                           pull('Hole', 'hole', 'A 1 in hole, half an inch from the top')]);
   seg(sg, 'back', 'Back', [['All', true, () => { S.back = true; done('A back in every chamber'); }],
                            ['Drawers only', false, () => { S.back = false; done('Open chambers run right through'); }]]);
 
@@ -1788,7 +1877,7 @@ function syncPanel(){
   $('b-rm').disabled = !h || !h.p;
   const all = leaves(), dr = all.filter(n => n.dr).length;
   pick('all', dr === all.length ? true : dr === 0 ? false : null);
-  pick('lip', S.lip); pick('back', S.back); pick('sheet', S.sheet);
+  pick('pull', S.pull); pick('back', S.back); pick('sheet', S.sheet);
   pick('view', S.plan ? 'plan' : S.face || (atIso() ? 'iso' : null));
   $('s-apart').value = S.apart;
   const shape = n => n.kids ? n.dir + '(' + n.kids.map(shape).join() + ')' : n.dr ? 'd' : 'o';
@@ -1801,7 +1890,7 @@ function syncPanel(){
   if(h){
     const n = h.n, r = REVEAL*2, d = S.t;
     $('h-cell').innerHTML = n.dr
-      ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.lip?LIP:0)-BOTUP-d) + ' in.'
+      ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
   }
   else $('h-cell').textContent = 'Nothing picked. Click a chamber.';
