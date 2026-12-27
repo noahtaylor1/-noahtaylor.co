@@ -290,6 +290,11 @@ input[type=range]:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
    the case behind it, which a drawer always has. None is made wider
    than 48 in: a chamber that would need one is divided evenly.
 
+   THE DOOR is what a drawer becomes where the chamber is taller than it
+   is wide, or where one is asked for: the front alone, hung on its right edge, with the pull moved
+   over to the left where the hand is. The hinges are bought and fitted,
+   not drawn, and nothing is drilled for them.
+
    One scene unit is one inch, because the design files are in inches.
    ══════════════════════════════════════════════════════════════════ */
 
@@ -297,7 +302,7 @@ const IN = 25.4;
 /* read off Storage Class.3dm and System_stock.3dm */
 const REVEAL = 1/16;           // round a drawer, on every side
 const LIP    = 1;              // what a finger gap takes off the top of a drawer
-const FILLET = 2;              // the corner pull: a radius on the top right of the front
+const FILLET = 2;              // the corner pull: a radius on the top left of the front
 const BORE = 1, BOREUP = 1/2;  // the hole pull: across, and down from the top of the drawer
 const cornerR = (w, h) => Math.min(FILLET, w*0.45, h*0.45);   // less on a small front
 const DRMAX  = 48;             // the widest a drawer is made; past it, it is divided
@@ -520,6 +525,13 @@ function build(){
     }
     if(!n.dr) return;
     const X = { leaf:n.id }, r = REVEAL, e = b - t - r;       // e: where the drawer stops
+    if(isDoor(n)){
+      const a0 = cx0+r + (S.pull === 'gap' ? LIP : 0), a1 = cx1-r, z0 = cz0+r, z1 = cz1-r;
+      const F = add(parted('Door','front', 1, 2, [a0,f,z0], [a1,f+t,z1], { ...X, door:true }));
+      if(S.pull === 'corner') F.arc  = [0, 0, 1, cornerR(a1-a0, z1-z0)];
+      if(S.pull === 'hole')   F.bore = [a0 + BOREUP + BORE/2, 0, (z0+z1)/2];
+      return;
+    }
     const a0 = cx0+r, a1 = cx1-r, z0 = cz0+r, z1 = cz1-r - (S.pull === 'gap' ? LIP : 0);
     const F  = add(parted('Drawer front','front', 1, 0, [a0,f,z0],   [a1,f+t,z1], X));
     const K  = add(parted('Drawer back', 'dback', 1, 0, [a0,e-t,z0], [a1,e,z1], X));
@@ -530,7 +542,7 @@ function build(){
        round, so there is somewhere for a hand to go */
     if(S.pull === 'corner'){
       const R = cornerR(a1-a0, z1-z0);
-      F.arc = [1, 0, 1, R];                                    // which end of x, y, z
+      F.arc = [0, 0, 1, R];                                    // which end of x, y, z
       for(const p of [K, s0, s1]) p.hi[2] = z1 - R;
     }
     if(S.pull === 'hole') F.bore = [(a0+a1)/2, 0, z1 - BOREUP - BORE/2];
@@ -544,7 +556,14 @@ function build(){
    forward, and Apart spreads the lot off its own centre so that every
    dowel comes clear of its hole */
 const runOf  = () => (S.D - S.t*3)*0.82;               // how far one comes out
-const pullOf = n => (n.o || 0)*runOf();
+/* which kind of front a chamber takes: the one picked for it by hand,
+   or else a door if it is taller than it is wide */
+const doorish = n => n.as ? n.as === 'door' : n.ch > n.cw + 1e-6;
+const isDoor = n => !!n.dr && doorish(n);
+const pullOf = n => isDoor(n) ? 0 : (n.o || 0)*runOf();
+/* a door turns a quarter about the front of its right edge */
+const swingOf = (n, x, y) => { const w = isDoor(n) && (n.o || 0)*Math.PI/2; return w ? { x, y, c:Math.cos(w), s:Math.sin(w) } : null; };
+const swung = (w, q) => { const x = q[0]-w.x, y = q[1]-w.y; return [w.x + w.c*x - w.s*y, w.y + w.s*x + w.c*y, q[2]]; };
 function offsets(){
   const e = S.apart, by = new Map(cells.map(c => [c.n.id, c]));
   for(const p of parts){
@@ -562,6 +581,7 @@ function offsets(){
       }
     }
     p.off = [ox, oy, oz];
+    p.swing = p.door ? swingOf(by.get(p.leaf).n, p.hi[0]+ox, p.lo[1]+oy) : null;
   }
 }
 
@@ -573,7 +593,7 @@ function splitSel(dir){
   if(leaves().length >= MAXCH){ say(MAXCH + ' chambers is the limit'); return; }
   const { n, p, i } = h, have = dir === 'x' ? n.cw : n.ch, need = 2*(dir === 'x' ? CWMIN : CHMIN) + S.t;
   if(have < need - 1e-6){ say('That chamber is too small to split - it wants ' + inch(need) + ' in'); return; }
-  const half = (have - S.t)/2, twin = leaf(n.dr);
+  const half = (have - S.t)/2, twin = { ...leaf(n.dr), as:n.as };
   if(p && p.dir === dir){
     hold(p); p.kids.splice(i+1, 0, twin); p.w.splice(i, 1, half, half);
   } else {
@@ -620,7 +640,7 @@ function tooWide(){
   S.tree = JSON.parse(was); S.sel = pick; S.edge = held; build();
   return over;
 }
-const NOTWIDE = 'That would make a drawer wider than ' + DRMAX + ' in';
+const NOTWIDE = 'That would make a front wider than ' + DRMAX + ' in';
 function takeEdge(){
   const e = edge();
   const { n, i } = e, word = edgeWord(n);
@@ -708,17 +728,30 @@ function setCell(ax, v){
 function setDrawer(on){
   const h = sel(); if(!h) return;
   h.n.dr = on; if(!on) h.n.o = 0;
-  done(on ? 'Drawer in' : 'Drawer out');
+  const word = doorish(h.n) ? 'Door' : 'Drawer';
+  done(word + (on ? ' in' : ' out'));
+}
+/* a front of a given kind, asked for: it stays that kind at any size */
+function setFront(kind){
+  const h = sel(); if(!h) return;
+  h.n.dr = true; h.n.as = kind; h.n.o = 0;
+  done(kind === 'door' ? 'A door, whatever its size' : 'A drawer, whatever its size');
 }
 function allDrawers(on){
   for(const n of leaves()){ n.dr = on; if(!on) n.o = 0; }
-  done(on ? 'Drawers throughout' : 'No drawers');
+  done(on ? 'Fronts throughout' : 'No fronts');
 }
 function done(msg){
   remake(); reframe(); const cut = snap(); sync();
   if(msg) say(msg + (cut ? ' - ' + WIDEST : ''));
 }
-const WIDEST = DRMAX + ' in is the widest a drawer goes, so it was divided';
+/* how many of each, said */
+function tally(){
+  const all = leaves().filter(n => n.dr), d = all.filter(isDoor).length, w = all.length - d;
+  const say = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  return w || !d ? say(w, 'drawer') + (d ? ', ' + say(d, 'door') : '') : say(d, 'door');
+}
+const WIDEST = DRMAX + ' in is the widest a drawer or door goes, so it was divided';
 /* Divide any drawer too wide to make. While a hand is still on a size
    the division is provisional: it comes out again if the room shrinks
    back. settleWide() keeps it, as a divider like any other. */
@@ -732,7 +765,7 @@ function divideWide(){
     const k = Math.ceil((n.cw + S.t)/(room + S.t) - 1e-6);
     if(k === (n.auto ? n.kids.length : 1)) continue;
     if(k < 2){ swap(p, i, one); continue; }
-    const s = split('x', [one, ...Array.from({length:k-1}, () => leaf(true))]);
+    const s = split('x', [one, ...Array.from({length:k-1}, () => ({ ...leaf(true), as:one.as }))]);
     s.auto = true; for(const q of s.kids) q.o = one.o;
     swap(p, i, s);
   }
@@ -1109,6 +1142,14 @@ try { initGL(); } catch(e){
    when the pieces are apart, because together there is nothing of them
    to see. */
 function plate(p, tri, lin, open){
+  const w = p.swing, i0 = tri.length, j0 = lin.length;
+  piece(p, tri, lin, open);
+  if(w) for(const [a, i] of [[tri,i0],[lin,j0]]) for(let k=i;k<a.length;k+=8){
+    const q = swung(w, [a[k], a[k+1], 0]), x = a[k+3], y = a[k+4];
+    a[k] = q[0]; a[k+1] = q[1]; a[k+3] = w.c*x - w.s*y; a[k+4] = w.s*x + w.c*y;
+  }
+}
+function piece(p, tri, lin, open){
   const cut = p.arc || p.bore;
   const lo = p.lo.map((v,k) => v+p.off[k]), hi = p.hi.map((v,k) => v+p.off[k]), n = p.n;
   const vert = (q, m, ply, kind) => tri.push(q[0],q[1],q[2], m[0],m[1],m[2], ply, kind);
@@ -1193,8 +1234,10 @@ function shaped(p, lo, hi, vert, tri, lin){
 /* everything the drawing stands in, drawers out and pieces apart */
 function bounds(){
   const lo = [1e9,1e9,0], hi = [-1e9,-1e9,-1e9];
-  for(const p of parts) for(let k=0;k<3;k++){
-    lo[k] = Math.min(lo[k], p.lo[k]+p.off[k]); hi[k] = Math.max(hi[k], p.hi[k]+p.off[k]);
+  for(const p of parts){
+    let ends = [p.lo, p.hi].map(q => q.map((v,k) => v+p.off[k]));
+    if(p.swing){ const [a, b] = ends; ends = [a, b, [a[0],b[1],a[2]], [b[0],a[1],b[2]]].map(q => swung(p.swing, q)); }
+    for(const q of ends) for(let k=0;k<3;k++){ lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
   }
   return { lo, hi };
 }
@@ -1316,8 +1359,13 @@ function rayFor(sx, sy){
   return { o:T.map((t,k) => t + b.right[k]*ux + b.up[k]*uy - b.fwd[k]*2000), d:b.fwd };
 }
 function cast(sx, sy){
-  const r = rayFor(sx, sy); let best = null;
+  const ray = rayFor(sx, sy); let best = null;
   for(const p of parts){
+    let r = ray; const w = p.swing;
+    if(w){                                 // an open door is met in its own frame
+      const back = { ...w, s:-w.s };
+      r = { o:swung(back, ray.o), d:swung({ ...back, x:0, y:0 }, ray.d) };
+    }
     let t0 = -1e9, t1 = 1e9, ax = 0;
     for(let k=0;k<3;k++){
       const lo = p.lo[k]+p.off[k], hi = p.hi[k]+p.off[k];
@@ -1327,6 +1375,7 @@ function cast(sx, sy){
     }
     if(t0 <= t1 && (!best || t0 < best.t - 1e-6)) best = { p, t:t0, ax, s:r.d[ax] > 0 ? -1 : 1 };
   }
+  const r = ray;
   /* an open chamber is taken hold of by its mouth */
   if(S.apart < 0.01 && r.d[1] > 1e-6){
     const t = (-S.D/2 - r.o[1])/r.d[1];
@@ -1410,7 +1459,7 @@ function goIso(){ S.face = null; S.plan = false; turnTo(45*RAD, 35.264*RAD); }
    ══════════════════════════════════════════════════════════════════ */
 let hist = [], hi = -1;
 const KEEP = ['W','D','H','foot','t','sheet','back','pull','col'];
-const pack = n => n.kids ? { id:n.id, dir:n.dir, w:n.w, kids:n.kids.map(pack) } : { id:n.id, dr:n.dr };
+const pack = n => n.kids ? { id:n.id, dir:n.dir, w:n.w, kids:n.kids.map(pack) } : { id:n.id, dr:n.dr, as:n.as };
 const stateNow = () => JSON.stringify([KEEP.map(k => S[k]), pack(S.tree)]);
 function snap(){
   const cut = settleWide(), s = stateNow();
@@ -1538,7 +1587,7 @@ addEventListener('pointermove', e => {
   }
   const pp = drag.pp, w = pp.n > 1e-9 ? (dx*pp.x + dy*pp.y)/pp.n : 0, g = drag.g;
   if(g.kind === 'open'){
-    find(g.leaf).n.o = clamp(drag.v0 + w/runOf(), 0, 1);
+    { const n = find(g.leaf).n; n.o = clamp(drag.v0 + w/(isDoor(n) ? n.cw : runOf()), 0, 1); }
     repose(); return;
   }
   if(g.kind === 'dim') setDim(g.key, drag.v0 + w*g.gain);
@@ -1600,8 +1649,9 @@ function overlay(){
     const p = parts.find(k => k.role === 'div' && k.node === e.n.id && k.i === e.i);
     q = [p.lo[0], p.hi[0], p.lo[2], p.hi[2], way > 0 ? -S.D/2 : S.D/2];
   }
+  const turn = c && swingOf(c.n, c.x1 - REVEAL, -S.D/2);
   const pts = q ? [[q[0],q[2]],[q[1],q[2]],[q[1],q[3]],[q[0],q[3]]]
-    .map(a => project([a[0],q[4],a[1]]).map(v => v.toFixed(1)).join(',')).join(' ') : '';
+    .map(a => project(turn ? swung(turn, [a[0],q[4],a[1]]) : [a[0],q[4],a[1]]).map(v => v.toFixed(1)).join(',')).join(' ') : '';
   markEl.classList.toggle('edge', !c);
   if(pts === marked) return;
   marked = pts;
@@ -1808,11 +1858,10 @@ function sheetSVG(){
     s += '<rect' + box + ' fill="none" stroke="' + pal.faint + '" stroke-width="1"/>';
   } catch(e){}
   let sy = rowA.y + 54;
-  const dr = leaves().filter(n => n.dr).length;
   for(const [k, v, m] of [
     ['WIDTH',  inch(S.W) + ' in', mm(S.W) + ' mm'], ['DEPTH', inch(S.D) + ' in', mm(S.D) + ' mm'],
     ['HEIGHT', inch(S.H) + ' in', mm(S.H) + ' mm'], ['LEGS',  inch(S.foot) + ' in', mm(S.foot) + ' mm'],
-    ['CHAMBERS', cells.length, dr + (dr === 1 ? ' drawer' : ' drawers')],
+    ['CHAMBERS', cells.length, tally()],
     ['STOCK', trim(S.t) + ' in', J.dowels + ' dowels, ' + dowMM() + ' × 30 mm'],
     ['SHEETS', J.sheets.length, sh.name + ' ft']]){
     s += text(sx, sy, k, 19, pal.faint, ' letter-spacing="3"') + text(sx, sy+38, v, 34, pal.text) + text(sx+190, sy+38, m, 22, pal.dim);
@@ -1829,9 +1878,12 @@ function sheetSVG(){
   for(const p of parts) if(['side','leg'].includes(p.role)) s += face(p.lo, p.hi, pal.side);
   for(const p of parts) if(['top','bottom','div'].includes(p.role)) s += face(p.lo, p.hi, pal.side);
   for(const p of parts) if(p.role === 'front'){
-    const q = { U:p.hi[0]-p.lo[0], V:p.hi[2]-p.lo[2], arc:p.arc && { u:1, v:1, R:p.arc[3] } };
+    const q = { U:p.hi[0]-p.lo[0], V:p.hi[2]-p.lo[2], arc:p.arc && { u:p.arc[0], v:p.arc[2], R:p.arc[3] } };
     s += '<path d="' + trace(q, u => ex(p.lo[0]+u).toFixed(2), v => ez(p.lo[2]+v).toFixed(2), k) + '" fill="' + pal.part + '" stroke="' + pal.line + '" stroke-width="1.4"/>';
     if(p.bore) s += '<circle cx="' + ex(p.bore[0]).toFixed(2) + '" cy="' + ez(p.bore[2]).toFixed(2) + '" r="' + (BORE/2*k).toFixed(2) + '" fill="' + pal.bg + '" stroke="' + pal.line + '" stroke-width="1.4"/>';
+    if(p.door)                             // the usual mark for a door: it points at the hinge
+      s += '<path d="M' + ex(p.lo[0]).toFixed(1) + ' ' + ez(p.hi[2]).toFixed(1) + 'L' + ex(p.hi[0]).toFixed(1) + ' ' + ez((p.lo[2]+p.hi[2])/2).toFixed(1) +
+        'L' + ex(p.lo[0]).toFixed(1) + ' ' + ez(p.lo[2]).toFixed(1) + '" fill="none" stroke="' + pal.bg + '" stroke-width="1.4" stroke-dasharray="7 6" opacity="0.4"/>';
   }
   const bare = S.col ? (sheetPal(S.col).line) : '#121214';
   for(const c of cells){
@@ -1975,7 +2027,8 @@ function buildPanel(){
   s0.appendChild(gp);
 
   const sc = sect('Chamber');
-  seg(sc, 'dr', '', [['Drawer', true, () => setDrawer(true)], ['Open', false, () => setDrawer(false)]]);
+  seg(sc, 'dr', '', [['Drawer', 'drawer', () => setFront('drawer')], ['Door', 'door', () => setFront('door')],
+                    ['Open', 'open', () => setDrawer(false)]]);
   const g1 = el('div','grid2'); g1.style.margin = '5px 0 4px';
   const cutBtn = (id, word, d, fn, tip) => {
     const b = button(g1, '', fn, tip); b.id = id; b.classList.add('cut');
@@ -1994,13 +2047,13 @@ function buildPanel(){
   const sg = sect('All chambers');
   figure(sg, 'gx', 'Even grid, across', '', () => (gridNow() || [1,1])[0], v => setGrid(v, (gridNow() || [1,1])[1]));
   figure(sg, 'gz', 'Even grid, up', '', () => (gridNow() || [1,1])[1], v => setGrid((gridNow() || [1,1])[0], v));
-  seg(sg, 'all', 'Drawers', [['On', true, () => allDrawers(true)], ['Off', false, () => allDrawers(false)]]);
+  seg(sg, 'all', 'Fronts', [['On', true, () => allDrawers(true)], ['Off', false, () => allDrawers(false)]]);
   const pull = (word, k, msg) => [word, k, () => { S.pull = k; done(msg); }];
-  seg(sg, 'pull', 'Pull', [pull('Plain', 'plain', 'Plain fronts'), pull('Gap', 'gap', 'An inch off the top of every drawer'),
-                           pull('Corner', 'corner', 'A 2 in radius on the top right corner'),
-                           pull('Hole', 'hole', 'A 1 in hole, half an inch from the top')]);
+  seg(sg, 'pull', 'Pull', [pull('Plain', 'plain', 'Plain fronts'), pull('Gap', 'gap', 'An inch off the top of every drawer, the left of every door'),
+                           pull('Corner', 'corner', 'A 2 in radius on the top left corner'),
+                           pull('Hole', 'hole', 'A 1 in hole half an inch in: from the top of a drawer, the left of a door')]);
   seg(sg, 'back', 'Back', [['All', true, () => { S.back = true; done('A back in every chamber'); }],
-                           ['Drawers only', false, () => { S.back = false; done('Open chambers run right through'); }]]);
+                           ['Fronts only', false, () => { S.back = false; done('Open chambers run right through'); }]]);
 
   const s1 = sect('Size');
   for(const k of DK){
@@ -2012,8 +2065,8 @@ function buildPanel(){
   const s2 = sect('View');
   seg(s2, 'view', '', [['Iso','iso',goIso],['Front','F',() => goFace('F')],['End','R',() => goFace('R')],['Plan','plan',goPlan]]);
   const lab = t => { const r = el('div','row'); r.style.margin = '6px 0 0'; r.appendChild(el('label',null,t)); s2.appendChild(r); };
-  lab('Drawers open');
-  const so = slider(s2, 'open', 'Drawers open', v => { shutting = null; for(const n of leaves()) if(n.dr) n.o = v; repose(); reframe(); });
+  lab('Fronts open');
+  const so = slider(s2, 'open', 'Fronts open', v => { shutting = null; for(const n of leaves()) if(n.dr) n.o = v; repose(); reframe(); });
   lab('Pieces apart');
   const sa = slider(s2, 'apart', 'Pieces apart', v => { S.apart = v; repose(); reframe(); });
   for(const x of [so, sa]){ x.min = 0; x.max = 1; x.value = 0; }
@@ -2058,7 +2111,7 @@ function syncPanel(){
   const h = sel();
   put('cw', h ? trim(h.n.cw) : ''); put('ch', h ? trim(h.n.ch) : '');
   for(const b of [$('b-x'), $('b-z'), $('n-cw'), $('n-ch'), ...$('seg-dr').children]) b.disabled = !h;
-  pick('dr', h ? h.n.dr : null);
+  pick('dr', !h ? null : !h.n.dr ? 'open' : isDoor(h.n) ? 'door' : 'drawer');
   const eg = edge();
   const can = eg || (h && h.p), wide = can && !dragging && tooWide();
   $('b-rm').disabled = !can || wide;
@@ -2078,11 +2131,12 @@ function syncPanel(){
   if(h){
     const n = h.n, r = REVEAL*2, d = S.t;
     $('h-cell').innerHTML = n.dr
-      ? 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
+      ? isDoor(n) ? 'Behind the door: ' + inch(n.cw) + ' × ' + inch(S.D-2*d) + ' × ' + inch(n.ch) + ' in.'
+      : 'Inside the drawer: ' + inch(n.cw-r-2*d) + ' × ' + inch(S.D-3*d-REVEAL) + ' × ' + inch(n.ch-r-(S.pull === 'gap' ? LIP : S.pull === 'corner' ? cornerR(n.cw-r, n.ch-r) : 0)-BOTUP-d) + ' in.'
       : 'Open, ' + inch(S.D - (S.back ? d : 0)) + ' in deep.';
-    if(wide) $('h-cell').innerHTML += ' It stays: without it a drawer would be wider than ' + DRMAX + ' in.';
+    if(wide) $('h-cell').innerHTML += ' It stays: without it a front would be wider than ' + DRMAX + ' in.';
   }
-  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + (wide ? '. It stays: without it a drawer would be wider than ' + DRMAX + ' in.' : '. Remove it and the chambers either side become one.')
+  else $('h-cell').textContent = eg ? 'A ' + edgeWord(eg.n) + (wide ? '. It stays: without it a front would be wider than ' + DRMAX + ' in.' : '. Remove it and the chambers either side become one.')
     : 'Nothing picked. Click a chamber, or a panel between two.';
   $('h-size').innerHTML = mm(S.W) + ' × ' + mm(S.D) + ' × ' + mm(S.H) + ' mm. The longest unsupported span is ' + inch(spans) + ' in' +
     (spans > 36 ? ' - long for ' + trim(S.t) + ' in sheet under a heavy load. Split it to stiffen it.' : '.');
@@ -2108,14 +2162,13 @@ function syncPanel(){
 function setHint(){
   $('hint').textContent = glErr ? 'The view could not be built here: ' + glErr
     : innerWidth <= 880 ? 'Tap a chamber or panel to pick it, off it to let go — pull a drawer to open it — drag to turn.'
-    : 'Click a chamber or a panel inside to pick it, off the object to let go and shut the drawers, twice to put a drawer in or take it out. Pull a drawer to open it, a panel to move it, a side or the top to resize. Drag off it to turn.';
+    : 'Click a chamber or a panel to pick it, off the object to let go and shut everything, twice to put a front in or take it out. Pull a front to open it, a panel to move it, a side or the top to resize.';
 }
 function sync(){
   syncOpts();
   $('st-in').textContent = inch(S.W) + ' × ' + inch(S.D) + ' × ' + inch(S.H) + ' in';
   $('st-mm').textContent = mm(S.W) + ' × ' + mm(S.D) + ' × ' + mm(S.H) + ' mm';
-  const dr = leaves().filter(n => n.dr).length;
-  $('st-ch').textContent = cells.length + ', ' + dr + (dr === 1 ? ' drawer' : ' drawers');
+  $('st-ch').textContent = cells.length + ', ' + tally();
   $('st-view').textContent = S.plan ? 'PLAN' : S.face ? FACES[S.face].name + ' ELEVATION' : atIso() ? 'ISOMETRIC' : 'FREE';
   syncPanel();
 }
